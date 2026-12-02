@@ -72,6 +72,15 @@ export async function loadIcons(fetcher = globalThis.fetch) {
   return new Icons(await response.json());
 }
 
+// Local mod thumbnails have their own strict URL shape; do not relax the Steam URL allowlist above.
+// They also work when the optional official icon manifest is unavailable.
+export function thumbnailCandidates(icons, catalog, item, record = null) {
+  const variant = record ?? catalog?.variantForItem(item);
+  const icon = variant?.custom && /^\.\/mod-catalog\/\d+-[a-f0-9]{8}\.png$/.test(variant.icon) ? variant.icon : null;
+  const base = record ? icons?.recordCandidates(record) : icons?.candidates(item);
+  return [...new Set([icon, ...(base ?? [PLACEHOLDER])].filter(Boolean))];
+}
+
 // One state per element: unchanged renders preserve successful or failed attempts.
 export function setThumbnail(image, candidates = [PLACEHOLDER]) {
   const key = JSON.stringify(candidates);

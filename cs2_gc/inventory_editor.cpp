@@ -5,6 +5,7 @@
 #include "message.h"
 #include "keyvalue.h" // for FromString...
 #include "mod_loader.h"
+#include "editor_catalog.h"
 
 #include <libwebsockets.h>
 
@@ -219,11 +220,24 @@ InventoryEditor::InventoryEditor(ItemSchema &itemSchema)
     mount.def = "index.html";
     mount.origin_protocol = LWSMPRO_FILE;
 
+    // A separate snapshot keeps the shipped catalogue/icon fingerprint intact. The mount contains
+    // only generated JSON and copied PNG thumbnails, never the user's mod sources or inventory.
+    static std::string catalogDir = EditorCatalog::Build(itemSchema);
+    static lws_http_mount catalogMount{};
+    if (!catalogDir.empty())
+    {
+        catalogMount.mountpoint = "/mod-catalog";
+        catalogMount.mountpoint_len = 12;
+        catalogMount.origin = catalogDir.c_str();
+        catalogMount.origin_protocol = LWSMPRO_FILE;
+        catalogMount.mount_next = &mount;
+    }
+
     lws_context_creation_info info{};
     info.iface = "127.0.0.1";
     info.port = GetConfig().m_inventoryEditorPort;
     info.protocols = protocols;
-    info.mounts = &mount;
+    info.mounts = catalogDir.empty() ? &mount : &catalogMount;
     info.user = this;
     info.pt_serv_buf_size = static_cast<unsigned int>(RxBufferSize); // what one read takes off the socket
 

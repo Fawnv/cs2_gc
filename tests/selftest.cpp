@@ -10,6 +10,7 @@
 #include "case_opening.h"
 #include "config.h"
 #include "mod_loader.h"
+#include "editor_catalog.h"
 #include "skin_prices.h"
 #include "gc_const.h"
 #include "inventory.h"
@@ -123,6 +124,8 @@ int wmain(int argc, wchar_t **argv)
     if (FILE *w = Platform::OpenFile(Platform::DataPath("config.txt"), "wb"))
     {
         fprintf(w, "\"upgrader_prices\"\t\"off\"\n");
+        if (argc >= 5 && !wcscmp(argv[3], L"--serve-mods"))
+            fprintf(w, "\"mods\"\t\"1\"\n\"inventory_editor_port\"\t\"13011\"\n");
         fclose(w);
     }
     for (const char *file : { "items_extra.txt", "price_sheet.txt" })
@@ -200,7 +203,7 @@ int wmain(int argc, wchar_t **argv)
 
     // --serve <seconds>: run only the inventory editor server (http + websocket on
     // 127.0.0.1:13001) on top of <data dir>\inventory.txt, to test the editor page
-    if (argc >= 5 && !wcscmp(argv[3], L"--serve"))
+    if (argc >= 5 && (!wcscmp(argv[3], L"--serve") || !wcscmp(argv[3], L"--serve-mods")))
     {
         int seconds = _wtoi(argv[4]);
         if (GetConfig().m_mods)
@@ -246,6 +249,8 @@ int main(int argc, char **argv)
     if (FILE *w = Platform::OpenFile(Platform::DataPath("config.txt"), "wb"))
     {
         fprintf(w, "\"upgrader_prices\"\t\"off\"\n");
+        if (argc >= 5 && !strcmp(argv[3], "--serve-mods"))
+            fprintf(w, "\"mods\"\t\"1\"\n\"inventory_editor_port\"\t\"13011\"\n");
         fclose(w);
     }
     for (const char *file : { "items_extra.txt", "price_sheet.txt" })
@@ -322,7 +327,7 @@ int main(int argc, char **argv)
 
     // --serve <seconds>: run only the inventory editor server (http + websocket on
     // 127.0.0.1:13001) on top of <data dir>\inventory.txt, to test the editor page
-    if (argc >= 5 && !strcmp(argv[3], "--serve"))
+    if (argc >= 5 && (!strcmp(argv[3], "--serve") || !strcmp(argv[3], "--serve-mods")))
     {
         int seconds = std::atoi(argv[4]);
         if (GetConfig().m_mods)
@@ -1956,6 +1961,81 @@ int main(int argc, char **argv)
                 "delete: the mod goes to mods\\_trash, only mod folders can be deleted");
         }
 
+        std::filesystem::remove_all(std::filesystem::path{ Platform::DataPath("mods") }, ec);
+    }
+
+    printf("[Inventory editor: custom catalogue]\n");
+    {
+        auto write = [](const std::string &name, std::string_view text) {
+            std::string path = Platform::DataPath(name);
+            std::filesystem::create_directories(std::filesystem::path{ path }.parent_path());
+            FILE *f = Platform::OpenFile(path, "wb");
+            if (f) { fwrite(text.data(), 1, text.size(), f); fclose(f); }
+        };
+        auto textFile = [](const std::string &path) {
+            std::string text;
+            if (FILE *f = Platform::OpenFile(path, "rb"))
+            {
+                char buffer[8192];
+                size_t count;
+                while ((count = fread(buffer, 1, sizeof(buffer), f))) text.append(buffer, count);
+                fclose(f);
+            }
+            return text;
+        };
+        // A structurally valid compiled resource is enough for an offline icon-path test.
+        std::string resource(48, '\0');
+        uint32_t header[] = { 48, 12 | (1u << 16), 8, 1 };
+        memcpy(resource.data(), header, sizeof(header));
+        memcpy(resource.data() + 16, "DATA", 4);
+        uint32_t block[] = { 8, 20 };
+        memcpy(resource.data() + 20, block, sizeof(block));
+        write("mods\\cat_low\\mod.txt", "\"mod\" { \"priority\" \"0\" }");
+        write("mods\\cat_low\\items_game.txt", "\"items_game\" { \"paint_kits\" { \"20001\" { \"name\" \"cat_kit\" \"description_tag\" \"#CatKit\" \"wear_remap_min\" \"0.2\" \"wear_remap_max\" \"0.7\" } } \"paint_kits_rarity\" { \"cat_kit\" \"ancient\" } }");
+        write("mods\\cat_low\\localization.txt", "\"lang\" { \"Tokens\" { \"CatKit\" \"Custom \\\"quoted\\\" name\" } }");
+        write("mods\\cat_low\\localization_russian.txt", "\"lang\" { \"Tokens\" { \"CatKit\" \"Localized kit\" } }");
+        for (std::string_view weapon : { "weapon_ak47", "weapon_knife_karambit", "weapon_hegrenade" })
+            write("mods\\cat_low\\files\\panorama\\images\\econ\\default_generated\\" + std::string{ weapon } + "_cat_kit_light_png.vtex_c", resource);
+        write("mods\\cat_high\\mod.txt", "\"mod\" { \"priority\" \"10\" }");
+        write("mods\\cat_high\\items_game.txt", "\"items_game\" { \"paint_kits\" { \"20001\" { \"name\" \"cat_duplicate\" } \"20002\" { \"name\" \"cat_no_icon\" } } \"sticker_kits\" { \"22001\" { \"name\" \"cat_sticker\" \"item_name\" \"#CatSticker\" \"item_rarity\" \"rare\" } } \"music_definitions\" { \"601\" { \"name\" \"cat_music\" \"loc_name\" \"#CatMusic\" } } }");
+        write("mods\\cat_high\\files\\panorama\\images\\econ\\default_generated\\weapon_ak47_cat_kit_light_png.vtex_c", resource);
+        write("mods\\cat_high\\files\\panorama\\images\\econ\\default_generated\\weapon_ak47_cat_duplicate_light_png.vtex_c", resource);
+        write("mods\\cat_high\\thumbnails\\cat_kit.png", std::string_view{ "\x89PNG\r\n\x1a\nfixture", 15 });
+        write("mods\\cat_off\\mod.txt", "\"mod\" { \"enabled\" \"0\" }");
+        write("mods\\cat_off\\items_game.txt", "\"items_game\" { \"paint_kits\" { \"20003\" { \"name\" \"cat_disabled\" } } }");
+        write("mods\\cat_off\\files\\panorama\\images\\econ\\default_generated\\weapon_ak47_cat_disabled_light_png.vtex_c", resource);
+        CHECK(ModLoader::Build(), "custom catalogue fixture builds");
+        ItemSchema schema;
+        auto painted = schema.DescribePaintedItem("weapon_ak47", "cat_kit");
+        CHECK(painted && painted->paintKit == 20001 && painted->rarity == Rarity::Ancient
+            && painted->minFloat == .2f && painted->maxFloat == .7f,
+            "a custom finish without a loot list resolves with the GC's rarity and wear");
+        auto additions = ModLoader::CatalogKits();
+        CHECK(additions.size() == 4 && std::none_of(additions.begin(), additions.end(), [](const auto &kit) { return kit.id == 20003; }),
+            "only successful enabled kit additions are captured (duplicate and disabled IDs excluded)");
+        std::string dir = EditorCatalog::Build(schema);
+        std::string json = textFile(dir + "/catalog.json");
+        CHECK(json.find("variant:7:paint:20001") != std::string::npos && json.find("variant:507:paint:20001") != std::string::npos
+            && json.find("variant:1209:sticker:22001") != std::string::npos && json.find("variant:1314:music:601") != std::string::npos,
+            "custom weapon, knife, sticker and music variants are exported");
+        CHECK(json.find("cat_duplicate") == std::string::npos && json.find("cat_disabled") == std::string::npos && json.find("cat_no_icon") == std::string::npos,
+            "skipped IDs and paint kits without weapon associations aren't advertised");
+        CHECK(json.find("Localized kit") != std::string::npos && json.find("Custom \\\"quoted\\\" name") != std::string::npos,
+            "merged localization and escaped quoted names are exported");
+        CHECK(json.find("variant:44:paint:20001") != std::string::npos && json.find("shared material") != std::string::npos,
+            "grenade material replacements are explicitly unavailable as individual skins");
+        CHECK(json.find("./mod-catalog/") != std::string::npos && json.find("\"sourceMod\":\"cat_low\"") != std::string::npos,
+            "a winning icon's PNG is copied, while the kit keeps its actual source mod");
+        std::string error;
+        ModLoader::SetModState("cat_low", false, 0, error);
+        CHECK(textFile(dir + "/catalog.json") == json, "changing a mod on disk doesn't change this launch's catalogue snapshot");
+        std::error_code ec;
+        std::filesystem::remove_all(std::filesystem::path{ Platform::DataPath("mods") }, ec);
+        ModLoader::Build();
+        ItemSchema emptySchema;
+        std::string emptyDir = EditorCatalog::Build(emptySchema);
+        CHECK(textFile(emptyDir + "/catalog.json") == "{\"formatVersion\":1,\"items\":[]}",
+            "a new run without custom kits exports an empty layer, not stale variants");
         std::filesystem::remove_all(std::filesystem::path{ Platform::DataPath("mods") }, ec);
     }
 

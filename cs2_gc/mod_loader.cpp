@@ -34,6 +34,11 @@ constexpr const char *VpkName = "csforge";
 constexpr const char *BuildFolder = "_build";
 
 static std::string s_builtVpk;
+static std::vector<CatalogKit> s_catalogKits;
+static std::vector<CatalogIcon> s_catalogIcons;
+
+std::span<const CatalogKit> CatalogKits() { return s_catalogKits; }
+std::span<const CatalogIcon> CatalogIcons() { return s_catalogIcons; }
 
 // folder -> enabled, priority as Build saw them, to tell the editor what changed since the game started
 static std::map<std::string, std::pair<bool, int>> s_loadedState;
@@ -1357,6 +1362,8 @@ static void ApplyModPanoramaPatches(const std::vector<const ModInfo *> &enabled,
 bool Build()
 {
     s_builtVpk.clear();
+    s_catalogKits.clear();
+    s_catalogIcons.clear();
     s_upgraderCatalog.clear(); // made again if an enabled mod asks for it (the upgrader mod)
     s_upgraderIndex.clear();
     s_upgraderCurrency.clear();
@@ -1572,6 +1579,32 @@ bool Build()
 
     Platform::Print("CSForge: built {} ({} files, {} bytes from {} mods)\n", vpkPath, out.size(), total, enabled.size());
     s_builtVpk = vpkPath;
+    for (const auto &[key, folder] : addedBy["scripts/items/items_game.txt"])
+    {
+        size_t slash = key.find('/');
+        if (slash == std::string::npos)
+        {
+            continue;
+        }
+        std::string section = key.substr(0, slash);
+        uint32_t id{};
+        if ((section == "paint_kits" || section == "sticker_kits" || section == "music_definitions")
+            && FromString(std::string_view{ key }.substr(slash + 1), id) && id)
+        {
+            s_catalogKits.push_back({ std::move(section), id, folder });
+        }
+    }
+    for (const VpkFile &file : out)
+    {
+        if (file.path.starts_with("panorama/images/econ/") && file.path.ends_with("_png.vtex_c"))
+        {
+            auto source = files.find(file.path);
+            if (source != files.end())
+            {
+                s_catalogIcons.push_back({ file.path, source->second.mod->folder });
+            }
+        }
+    }
     return true;
 }
 

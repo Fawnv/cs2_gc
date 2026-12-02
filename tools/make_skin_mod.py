@@ -659,6 +659,9 @@ class Mod:
         preview = os.path.join(self.dir, "previews", kit + ".png")
         if os.path.exists(preview):
             os.remove(preview)
+        thumbnail = os.path.join(self.dir, "thumbnails", kit + ".png")
+        if os.path.exists(thumbnail):
+            os.remove(thumbnail)
 
     def save(self, mod_name, priority):
         os.makedirs(self.dir, exist_ok=True)
@@ -831,6 +834,9 @@ def make_skin(game, mod, weapon, picture, args, used_ids, log=print):
     sheet.alpha_composite(Image.fromarray(icon, "RGBA"), (0, 0))
     sheet.alpha_composite(small, (ICON_W, 0))
     sheet.save(os.path.join(previews, kit + ".png"))
+    thumbnails = os.path.join(mod.dir, "thumbnails")
+    os.makedirs(thumbnails, exist_ok=True)
+    Image.fromarray(icon, "RGBA").save(os.path.join(thumbnails, kit + ".png"))
 
     mod.skins[kit] = {
         "id": paint_id, "weapon": weapon.name, "def_index": weapon.def_index, "name": args.name,

@@ -130,6 +130,7 @@ private:
 class KeyValueRead : public NonCopyable
 {
 public:
+    KeyValueRead() = default;
     KeyValueRead(const char *path);
 
     bool Good() const { return m_good; }

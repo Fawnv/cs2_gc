@@ -21,6 +21,7 @@ export class Presentation {
   item(item, record = null) {
     const definition = this.catalog?.definitions.get(item.defIndex);
     const attrs = new Map((item.attributes ?? []).map(a => [a.defIndex, a.value]));
+    const custom = (record ?? this.catalog?.variantForItem(item))?.custom;
     const category = record?.category ?? definition?.category ?? 'unknown';
     const paint = ['weapons', 'knives', 'gloves'].includes(category) ? this.paint.get(Number(attrs.get(6))) : null;
     const kind = { stickers: 'sticker', graffiti: 'graffiti', patches: 'patch', keychains: 'keychain' }[category];
@@ -29,6 +30,7 @@ export class Presentation {
     const name = record?.name || (paint && paint.id ? `${base} | ${paint.name}` : kit?.name ? `${base} | ${kit.name}` : base);
     const [title, ...rest] = name.split(' | ');
     const badges = [];
+    if (custom) badges.push('Custom');
     if (Number(attrs.get(6)) > 0 && ['weapons', 'knives', 'gloves'].includes(category)) {
       const wear = exterior(attrs.get(8));
       if (wear) badges.push(wear);
@@ -42,7 +44,7 @@ export class Presentation {
       name: named ? customName : name, title: named ? customName : title,
       subtitle: named ? '' : rest.join(' | ') || category, category, badges,
       color: this.colors.get(item.rarity ?? record?.rarity) || '#888888',
-      search: normalizeSearch([name, customName, definition?.internalName ?? '', item.highId ?? '', item.defIndex, paint?.id ?? kit?.id ?? '', ...[6, 113, 166, 299].map(id => attrs.get(id) ?? '')].join(' ')),
+      search: normalizeSearch([name, customName, definition?.internalName ?? '', custom ? this.catalog?.variantForItem(item)?.sourceMod : '', item.highId ?? '', item.defIndex, paint?.id ?? kit?.id ?? '', ...[6, 113, 166, 299].map(id => attrs.get(id) ?? '')].join(' ')),
     };
   }
 }

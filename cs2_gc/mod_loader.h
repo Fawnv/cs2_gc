@@ -137,6 +137,22 @@ uint64_t UpgraderItemPrice(const Item &item);
 // so it sees the same items as the client.
 const std::string &BuiltVpkPath();
 
+// Successful additions and winning economy icons of this run's VPK, not the mods currently on disk.
+// The inventory editor uses these to extend its shipped catalogue without advertising skipped IDs.
+struct CatalogKit
+{
+    std::string section;
+    uint32_t id;
+    std::string folder;
+};
+struct CatalogIcon
+{
+    std::string path;
+    std::string folder;
+};
+std::span<const CatalogKit> CatalogKits();
+std::span<const CatalogIcon> CatalogIcons();
+
 enum class MergeMode
 {
     SkipExisting, // items_game.txt: ids already defined stay as they are

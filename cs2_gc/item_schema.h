@@ -186,6 +186,8 @@ public:
         float maxFloat;
     };
     std::vector<PaintedItem> PaintedItems() const;
+    // Unlike PaintedItems(), also accepts custom finishes that aren't in any loot list.
+    std::optional<PaintedItem> DescribePaintedItem(std::string_view weapon, std::string_view paint) const;
     // localization tokens of a definition's name and a finish's name (the market's names are the
     // English texts of these)
     std::string_view ItemNameToken(ItemDefIndex defIndex) const;

@@ -1802,6 +1802,22 @@ static Rarity PaintedItemRarity(Rarity itemRarity, Rarity paintKitRarity)
     return rarity;
 }
 
+std::optional<ItemSchema::PaintedItem> ItemSchema::DescribePaintedItem(std::string_view weapon, std::string_view paint) const
+{
+    auto def = ItemDefIndexByName(weapon);
+    auto finish = m_paintKitInfo.find(paint);
+    if (!def || finish == m_paintKitInfo.end())
+    {
+        return std::nullopt;
+    }
+    const ItemInfo &item = m_itemInfo.at(*def);
+    const PaintKitInfo &kit = finish->second;
+    bool unusual = weapon.starts_with("weapon_knife") || weapon == "weapon_bayonet"
+        || weapon.find("gloves") != std::string_view::npos || weapon.find("handwraps") != std::string_view::npos;
+    return PaintedItem{ *def, kit.m_defIndex, unusual ? Rarity::Ancient : PaintedItemRarity(item.m_rarity, kit.m_rarity),
+        unusual ? ToEnum<Quality>(3) : ToEnum<Quality>(4), kit.m_minFloat, kit.m_maxFloat };
+}
+
 // mikkotodo rewrite this function
 bool ItemSchema::ParseLootListItem(LootListItem &item, std::string_view name)
 {

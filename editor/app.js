@@ -1,6 +1,6 @@
 import { InventoryConnection } from './connection.js';
 import { loadCatalog } from './catalog.js';
-import { loadIcons, createThumbnail, setThumbnail } from './icons.js';
+import { loadIcons, createThumbnail, setThumbnail, thumbnailCandidates } from './icons.js';
 import { Presentation, filterInventory } from './presentation.js';
 import { VirtualGrid } from './grid.js';
 import { CreationPreferences } from './creation-draft.js';
@@ -63,7 +63,7 @@ function updateCard(node, item, record = null) {
   node.title = info.name;
   node.setAttribute('aria-pressed', String(record ? selectedKey === record.key : selectedId === item.highId));
   node.classList.toggle('created-item', !record && connection.creation?.status === 'confirmed' && connection.creation.highId === item.highId);
-  setThumbnail(node.firstChild, record ? icons?.recordCandidates(record) : icons?.candidates(item));
+  setThumbnail(node.firstChild, thumbnailCandidates(icons, catalog, item, record));
 }
 const inventoryGrid = new VirtualGrid($('items'), {
   key: item => item.highId, create: createCard,
@@ -161,9 +161,11 @@ function renderSelection() {
   }
   if (record?.resultDefIndex != null) details.push(['Coupon creates', `Definition ${record.resultDefIndex}`]);
   if (record?.forcedStatTrak) details.push(['StatTrak', 'Forced coupon default']);
+  const sourceMod = (record ?? catalog?.variantForItem(item))?.sourceMod;
+  if (sourceMod) details.push(['Mod', sourceMod]);
   renderMetadata($('selection-info'), details);
   $('selection-reason').textContent = [...new Set([record?.unavailableReason, record ? draftError : ''].filter(Boolean))].join(' ');
-  setThumbnail($('selection-icon'), record ? (item ? icons?.candidates(item) : icons?.recordCandidates(record)) : icons?.candidates(item));
+  setThumbnail($('selection-icon'), thumbnailCandidates(icons, catalog, item, record));
   $('create').disabled = !record || !item || !connection.canCreate;
 }
 function renderCatalog(reset = false) {
@@ -171,7 +173,9 @@ function renderCatalog(reset = false) {
   const view = $('catalog-view').value;
   $('catalog-all').disabled = view !== 'definitions';
   $('advanced-label').hidden = view !== 'definitions';
-  catalogueMatches = catalog.search({ view, category: $('catalog-category').value, query: $('catalog-search').value, allDefinitions: $('catalog-all').checked });
+  $('catalog-custom').disabled = view !== 'variants';
+  catalogueMatches = catalog.search({ view, category: $('catalog-category').value, query: $('catalog-search').value,
+    allDefinitions: $('catalog-all').checked, customOnly: view === 'variants' && $('catalog-custom').checked });
   $('catalog-count').textContent = `${catalogueMatches.length.toLocaleString()} items`;
   catalogueGrid.setRecords(catalogueMatches, reset);
   renderSelection();
@@ -366,7 +370,7 @@ $('mods-panel').addEventListener('drop', event => {
 $('connect').addEventListener('click', () => connection.connect());
 $('disconnect').addEventListener('click', () => connection.disconnect());
 window.addEventListener('pagehide', () => connection.disconnect());
-for (const id of ['catalog-view', 'catalog-category', 'catalog-all', 'catalog-search']) $(id).addEventListener(id === 'catalog-search' ? 'input' : 'change', () => renderCatalog(true));
+for (const id of ['catalog-view', 'catalog-category', 'catalog-all', 'catalog-search', 'catalog-custom']) $(id).addEventListener(id === 'catalog-search' ? 'input' : 'change', () => renderCatalog(true));
 for (const id of ['inventory-search', 'inventory-category']) $(id).addEventListener(id === 'inventory-search' ? 'input' : 'change', () => { rebuildInventory(true); renderSelection(); });
 $('stattrak').addEventListener('change', () => { preferences.statTrak = $('stattrak').checked; renderSelection(); });
 for (const [id, field] of [['wear-slider', 'wear'], ['seed', 'seed'], ['counter', 'counter']]) {
@@ -503,8 +507,9 @@ async function initializeCatalog() {
       try { icons.assertCatalog(catalog); }
       catch (error) { icons = null; iconFailure(error); }
     }
-    $('catalog-status').textContent = '';
+    $('catalog-status').textContent = catalog.modWarning || `${catalog.customCount} custom variants loaded.`;
     const categories = [...new Set([...catalog.data.definitions, ...catalog.data.variants].map(r => r.category))].sort();
+    for (const id of ['catalog-category', 'inventory-category']) $(id).replaceChildren(new Option('All categories', ''));
     for (const category of categories) {
       const option = document.createElement('option');
       option.value = category;
@@ -523,6 +528,7 @@ async function initializeCatalog() {
   } finally { loading = false; }
 }
 $('catalog-retry').addEventListener('click', initializeCatalog);
+$('catalog-refresh').addEventListener('click', initializeCatalog);
 function iconFailure(error) {
   $('icon-status').textContent = `Icons unavailable: ${error.message}`;
   $('icon-status').classList.add('status-error');

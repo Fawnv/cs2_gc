@@ -93,6 +93,9 @@ class Stickers:
             full = os.path.join(self.dir, "files", *path.split("/"))
             if os.path.exists(full):
                 os.remove(full)
+        thumbnail = os.path.join(self.dir, "thumbnails", kit + ".png")
+        if os.path.exists(thumbnail):
+            os.remove(thumbnail)
 
     def other_ids(self):
         ids = set()
@@ -305,6 +308,9 @@ def make_sticker(game, stickers, args, used, log=print):
     files[icon_path + "_c"] = msm.encode_icon(np.asarray(canvas), game.read(template_icon) if template_icon in game.entries else None)
     for path, blob in files.items():
         stickers.write_file(path, blob)
+    thumbnails = os.path.join(stickers.dir, "thumbnails")
+    os.makedirs(thumbnails, exist_ok=True)
+    canvas.save(os.path.join(thumbnails, kit + ".png"))
     stickers.stickers[kit] = {"id": sticker_id, "name": args.name, "description": args.description, "rarity": args.rarity,
                               "finish": finish, "image": os.path.abspath(args.image), "template": template_name,
                               "files": sorted(files)}

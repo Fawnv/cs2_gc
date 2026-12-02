@@ -51,11 +51,14 @@
 <label>Search catalogue<input id="catalog-search" type="search" placeholder="Search items&hellip;"></label>
 <label>Category<select id="catalog-category"><option value="">All categories</option></select></label>
 <label>View<select id="catalog-view"><option value="variants">Variants</option><option value="definitions">Definitions</option></select></label>
+<label><input id="catalog-custom" type="checkbox"> Custom only</label>
+<button id="catalog-refresh" type="button">Refresh catalogue</button>
 </div>
 <div id="advanced-label" hidden>
 <label><input id="catalog-all" type="checkbox"> Show hidden and special items</label>
 </div>
 <p id="catalog-count" role="status" aria-live="polite"></p>
+<p class="mods-note">Custom items come from mods loaded in this CS2 session. After building a skin or changing mods, restart CS2 and refresh this catalogue. Grenade/C4 skins replace a shared material and cannot be selected per inventory item.</p>
 <div id="catalog-results" class="grid-viewport" role="list" aria-label="Catalogue items"></div>
 </fieldset>
 </section>
