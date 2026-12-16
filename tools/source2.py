@@ -406,20 +406,36 @@ class KV3:
         return value
 
 
-    # -- values that can be changed and written back (version 4 only) --
+    # -- values that can be changed and written back (version 4 and 5) --
 
     def nodes(self):
         """The block as a tree of Node, which keeps every value's KV3 type so `encode` can write the
         block back byte for byte."""
-        if self.version != 4 or self.has_blobs:
-            raise ValueError("only KV3 v4 without binary blobs can be written back")
-        h, raw = self.h, self.buffers[0]
-        n1, n4, n8 = h[2], h[3], h[4]
-        ints_at = _align(n1, n4, 4)
-        doubles_at = _align(ints_at + 4 * n4, n8, 8)
-        reader = _NodeReader(raw[:n1], raw[ints_at:ints_at + 4 * n4], raw[doubles_at:doubles_at + 8 * n8],
-                             raw[self._strings_span[1]:len(raw) - 4], counts=None)
-        reader.ints_pos = 4
+        if self.has_blobs:
+            raise ValueError("KV3 with binary blobs can't be written back")
+        h = self.h
+        if self.version == 4:
+            raw = self.buffers[0]
+            n1, n4, n8 = h[2], h[3], h[4]
+            ints_at = _align(n1, n4, 4)
+            doubles_at = _align(ints_at + 4 * n4, n8, 8)
+            reader = _NodeReader(raw[:n1], raw[ints_at:ints_at + 4 * n4], raw[doubles_at:doubles_at + 8 * n8],
+                                 raw[self._strings_span[1]:len(raw) - 4], counts=None)
+            reader.ints_pos = 4  # the string count
+        else:
+            raw2 = self.buffers[1]
+            n1, n4, n8 = h[17], h[19], h[20]
+            counts_end = 4 * h[22]
+            bytes_at = counts_end
+            ints_at = _align(bytes_at + n1, n4, 4)
+            doubles_at = _align(ints_at + 4 * n4, n8, 8)
+            types_at = doubles_at + 8 * n8
+            reader = _NodeReader(raw2[bytes_at:bytes_at + n1], raw2[ints_at:ints_at + 4 * n4],
+                                 raw2[doubles_at:doubles_at + 8 * n8], raw2[types_at:self._types_end(raw2)],
+                                 counts=raw2[:counts_end])
+            aux = _NodeReader(*self._aux, b"", counts=None)
+            aux.strings = self.strings
+            reader.aux = aux
         reader.strings = self.strings
         root = reader.node()
         reader.check_done()
@@ -427,26 +443,61 @@ class KV3:
 
     def encode(self, root):
         """Write a Node tree (from `nodes`, values changed) into this block. Same objects and arrays."""
-        w = _Writer(self.strings)
+        w = _Writer(self.strings, self.version)
         w.node(root)
-        raw = bytearray(w.b1)
-        n4, n8 = len(w.b4) // 4, len(w.b8) // 8
-        raw += b"\0" * (_align(len(raw), n4, 4) - len(raw))
-        struct.pack_into("<I", w.b4, 0, len(w.strings))
-        raw += w.b4
-        raw += b"\0" * (_align(len(raw), n8, 8) - len(raw))
-        raw += w.b8
-        old = self.buffers[0]
-        old_tail = len(old) - self._strings_span[0]  # strings, types and the trailer
-        tail = b"".join(s.encode("utf-8") + b"\0" for s in w.strings) + w.types + KV3_TRAILER
-        raw += tail
-        h = self.h
-        h[2], h[3], h[4] = len(w.b1), n4, n8
-        h[5] += len(tail) - old_tail
-        h[7] = len(raw)
-        self.buffers = [bytes(raw)]
+        h = list(self.h)
+        if self.version == 4:
+            raw = bytearray(w.b1)
+            n4, n8 = len(w.b4) // 4, len(w.b8) // 8
+            raw += b"\0" * (_align(len(raw), n4, 4) - len(raw))
+            struct.pack_into("<I", w.b4, 0, len(self.strings))
+            raw += w.b4
+            raw += b"\0" * (_align(len(raw), n8, 8) - len(raw))
+            raw += w.b8
+            old = self.buffers[0]
+            old_tail = len(old) - self._strings_span[0]  # strings, types and the trailer
+            tail = b"".join(s.encode("utf-8") + b"\0" for s in w.strings) + w.types + KV3_TRAILER
+            raw += tail
+            h[2], h[3], h[4] = len(w.b1), n4, n8
+            h[5] += len(tail) - old_tail
+            h[7] = len(raw)
+            self.buffers = [bytes(raw)]
+        else:
+            packed = b"".join(s.encode("utf-8") + b"\0" for s in w.strings)
+            aux_n1 = len(packed) + len(w.aux_b1)
+            aux_n4 = 1 + len(w.aux_b4) // 4
+            aux_n8 = len(w.aux_b8) // 8
+            raw0 = bytearray(packed + w.aux_b1)
+            raw0 += b"\0" * (_align(len(raw0), aux_n4, 4) - len(raw0))
+            raw0 += struct.pack("<I", len(w.strings)) + w.aux_b4
+            raw0 += b"\0" * (_align(len(raw0), aux_n8, 8) - len(raw0))
+            raw0 += w.aux_b8
+            n1, n4, n8 = len(w.b1), len(w.b4) // 4, len(w.b8) // 8
+            raw1 = bytearray(w.counts)
+            raw1 += w.b1
+            raw1 += b"\0" * (_align(len(raw1), n4, 4) - len(raw1))
+            raw1 += w.b4
+            raw1 += b"\0" * (_align(len(raw1), n8, 8) - len(raw1))
+            raw1 += w.b8
+            raw1 += w.types + KV3_TRAILER
+            h[2], h[3], h[4] = aux_n1, aux_n4, aux_n8
+            h[17], h[19], h[20] = n1, n4, n8
+            h[22] = w.objects
+            h[13], h[15] = len(raw0), len(raw1)
+            self.buffers = [bytes(raw0), bytes(raw1)]
+        self.h = h
         self._split()
-
+        if any(len(b) > LZ4_FRAME for b in self.buffers):
+            raise ValueError("KV3 buffer grew over 16 KB")
+        blobs = [lz4_literals(b) if h[0] == 1 else b for b in self.buffers]
+        if self.version == 4:
+            h[7], h[8] = len(self.buffers[0]), len(blobs[0])
+        else:
+            h[14], h[16] = len(blobs[0]), len(blobs[1])
+            h[7], h[8] = h[13] + h[15], h[14] + h[16]
+        self.h = h
+        head = bytes([self.version]) + KV3_MAGIC + self.format + struct.pack(f"<{len(h)}I", *h)
+        return head + b"".join(blobs) + self.blob_tail
 
 class Node:
     """One KV3 value with its type: v is a scalar, a list of Node, or for objects a list of
@@ -638,19 +689,26 @@ class _NodeReader(_Reader):
             return Node(t, items, flag)
         if t == T_ARRAY:
             return Node(t, [self.node() for _ in range(self.i32())], flag)
-        if t in (T_ARRAY_TYPED, T_ARRAY_BYTE_LEN):
+        if t in (T_ARRAY_TYPED, T_ARRAY_BYTE_LEN, T_ARRAY_AUX):
             n = self.i32() if t == T_ARRAY_TYPED else self.u8()
             sub = self.raw_type()
-            return Node(t, [self.node(*sub) for _ in range(n)], flag, sub=sub)
+            reader = self.aux if t == T_ARRAY_AUX else self
+            return Node(t, [reader.node(*sub) for _ in range(n)], flag, sub=sub)
         raise ValueError(f"KV3 type {t} can't be written back")
 
 
 class _Writer:
-    """The inverse of _NodeReader for KV3 v4: values go to the bytes / ints / doubles streams and
+    """The inverse of _NodeReader for KV3 v4/v5: values go to the bytes / ints / doubles streams and
     the types stream in the order they are read."""
 
-    def __init__(self, strings):
-        self.b1, self.b4, self.b8, self.types = bytearray(), bytearray(4), bytearray(), bytearray()
+    def __init__(self, strings, version=4):
+        self.version = version
+        self.b1 = bytearray()
+        self.b4 = bytearray(4) if version == 4 else bytearray()
+        self.b8, self.types = bytearray(), bytearray()
+        self.counts = bytearray() if version == 5 else None
+        self.aux_b1, self.aux_b4, self.aux_b8 = bytearray(), bytearray(), bytearray()
+        self.objects = 0
         self.strings = list(strings)
         self.index = {}
         for i, s in enumerate(self.strings):
@@ -668,38 +726,50 @@ class _Writer:
         return self.index[s]
 
     def node(self, n, typed=True):
+        self._write(n, self.b1, self.b4, self.b8, self.counts, typed, True)
+
+    def _write(self, n, b1, b4, b8, counts, typed, main):
         t, v = n.t, n.v
         if typed:
             self.type(t, n.flag)
         if t in (T_NULL, T_TRUE, T_FALSE, T_INT64_0, T_INT64_1, T_DOUBLE_0, T_DOUBLE_1):
             return
         if t in (T_BOOL, T_INT32_AS_BYTE):
-            self.b1.append(int(v))
+            b1.append(int(v))
         elif t in (T_INT64, T_UINT64, T_DOUBLE):
-            self.b8 += struct.pack({T_INT64: "<q", T_UINT64: "<Q", T_DOUBLE: "<d"}[t], v)
+            b8 += struct.pack({T_INT64: "<q", T_UINT64: "<Q", T_DOUBLE: "<d"}[t], v)
         elif t in (T_INT32, T_UINT32):
-            self.b4 += struct.pack("<i", v)
+            b4 += struct.pack("<i", v)
         elif t == T_FLOAT:
-            self.b4 += struct.pack("<f", v)
+            b4 += struct.pack("<f", v)
         elif t == T_STRING:
-            self.b4 += struct.pack("<i", self.string(v, n.idx))
+            b4 += struct.pack("<i", self.string(v, n.idx))
         elif t == T_OBJECT:
-            self.b4 += struct.pack("<i", len(v))
+            if counts is not None:
+                self.objects += 1
+                counts += struct.pack("<I", len(v))
+            else:
+                b4 += struct.pack("<i", len(v))
             for key, idx, child in v:
-                self.b4 += struct.pack("<i", self.string(key, idx))
-                self.node(child)
+                b4 += struct.pack("<i", self.string(key, idx))
+                self._write(child, b1, b4, b8, counts, True, main)
         elif t == T_ARRAY:
-            self.b4 += struct.pack("<i", len(v))
+            b4 += struct.pack("<i", len(v))
             for child in v:
-                self.node(child)
+                self._write(child, b1, b4, b8, counts, True, main)
         elif t in (T_ARRAY_TYPED, T_ARRAY_BYTE_LEN):
             if t == T_ARRAY_TYPED:
-                self.b4 += struct.pack("<i", len(v))
+                b4 += struct.pack("<i", len(v))
             else:
-                self.b1.append(len(v))
+                b1.append(len(v))
             self.type(*n.sub)
             for child in v:
-                self.node(child, typed=False)
+                self._write(child, b1, b4, b8, counts, False, main)
+        elif t == T_ARRAY_AUX:
+            b1.append(len(v))
+            self.type(*n.sub)
+            for child in v:
+                self._write(child, self.aux_b1, self.aux_b4, self.aux_b8, None, False, False)
         else:
             raise ValueError(f"KV3 type {t} can't be written")
 
@@ -1253,6 +1323,32 @@ def decode_bc4(data, w, h):
     raw = np.frombuffer(data, np.uint8).reshape(-1, 8)
     v = decode_alpha_blocks(raw)[..., None]
     return np.clip(np.rint(_unblocks(v, pw, ph)[:h, :w, 0]), 0, 255).astype(np.uint8)
+
+
+def encode_bc4(img):
+    """Grayscale uint8 HxW (or HxWxC, first channel) -> BC4 / ATI1N bytes."""
+    if img.ndim == 2:
+        img = img[..., None]
+    img = _pad4(img[..., :1].astype(np.float32))
+    blocks = _blocks(img)
+    return encode_alpha_blocks(blocks[..., 0]).tobytes()
+
+
+def encode_bc5(img):
+    """Normal map uint8 HxWx2+ (X = red, Y = green) -> BC5 / ATI2N bytes."""
+    img = _pad4(img[..., :2].astype(np.float32))
+    blocks = _blocks(img)
+    return np.concatenate([encode_alpha_blocks(blocks[..., 0]), encode_alpha_blocks(blocks[..., 1])], 1).tobytes()
+
+
+def decode_bc5(data, w, h):
+    """BC5 / ATI2N bytes -> HxWx2 uint8 (X, Y)."""
+    pw, ph = (w + 3) & ~3, (h + 3) & ~3
+    raw = np.frombuffer(data, np.uint8).reshape(-1, 16)
+    x = decode_alpha_blocks(raw[:, :8])[..., None]
+    y = decode_alpha_blocks(raw[:, 8:])[..., None]
+    v = np.concatenate([x, y], -1)
+    return np.clip(np.rint(_unblocks(v, pw, ph)[:h, :w]), 0, 255).astype(np.uint8)
 
 
 def fallback_bits(img):

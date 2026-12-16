@@ -143,6 +143,25 @@
   .finish-colors { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-bottom: 6px; }
   .finish-colors label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; cursor: pointer; }
   .finish-colors input[type=color] { width: 30px; height: 24px; flex: none; }
+  .maps-hint { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+  .map-list { display: flex; flex-direction: column; gap: 4px; }
+  .map-row { display: grid; grid-template-columns: 34px 1fr auto auto; align-items: center; gap: 6px; padding: 4px 5px; background: var(--panel2); border: 1px solid transparent; border-radius: 6px; }
+  .map-row.has { border-color: var(--accent-dim); }
+  .map-row .thumb { width: 34px; height: 34px; padding: 0; border-radius: 4px; overflow: hidden; display: block; background: #121418; }
+  .map-row .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .map-row .map-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .map-row button { padding: 3px 7px; font-size: 11px; }
+  .panel details { margin-top: 8px; }
+  .panel details summary { cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 600; outline: none; }
+  .panel details[open] summary { color: var(--text); }
+  .fx-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin-top: 6px; }
+  .fx-grid label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 11px; }
+  .fx-grid label.check { flex-direction: row; align-items: center; font-size: 12px; }
+  .fx-grid input[type=number], .fx-grid select { padding: 2px 5px; font-size: 12px; width: 100%; }
+  .fx-grid input[type=color] { width: 100%; }
+  .pattern-row { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .pattern-row .check { color: var(--text); font-weight: 600; }
+  .slider.disabled { opacity: 0.4; pointer-events: none; }
   .help ul { margin: 0; padding-left: 16px; color: var(--muted); }
   .help li { margin: 3px 0; }
   .help b { color: var(--text); font-weight: 600; }
@@ -296,6 +315,64 @@
       <label class="slider" data-tt="pearlescenceTip"><span data-t="pearlescence"></span><input type="range" id="fin-pearl" min="-600" max="600"><output id="o-pearl"></output></label>
     </section>
     <section class="panel">
+      <h3 data-t="mapsTitle"></h3>
+      <p class="maps-hint" data-t="mapsHint"></p>
+      <div class="map-list" id="map-list"></div>
+    </section>
+    <section class="panel">
+      <h3 data-t="patternTitle"></h3>
+      <div class="pattern-row"><label class="check"><input type="checkbox" id="pat-enabled"><span data-t="patternEnable"></span></label></div>
+      <label class="slider" id="pat-scale-row"><span data-t="patternScale"></span><input type="range" id="pat-scale" min="-1000" max="1000" step="10" value="200"><output id="o-pat-scale"></output></label>
+      <label class="slider" id="pat-rot-row"><span data-t="patternRotation"></span><input type="range" id="pat-rot" min="-360" max="360" step="1" value="0"><output id="o-pat-rot"></output></label>
+      <label class="slider" id="pat-ox-row"><span data-t="patternOffsetX"></span><input type="range" id="pat-ox" min="-100" max="100" step="1" value="0"><output id="o-pat-ox"></output></label>
+      <label class="slider" id="pat-oy-row"><span data-t="patternOffsetY"></span><input type="range" id="pat-oy" min="-100" max="100" step="1" value="0"><output id="o-pat-oy"></output></label>
+      <p class="maps-hint" data-t="patternHint"></p>
+    </section>
+    <section class="panel">
+      <h3 data-t="effectsTitle"></h3>
+      <p class="maps-hint" data-t="effectsHint"></p>
+      <details open>
+        <summary data-t="fxGlitter"></summary>
+        <div class="fx-grid">
+          <label><span data-t="fxGlitterIntensity"></span><input type="number" id="fx-gl-int" min="0" max="5" step="0.1"></label>
+          <label><span data-t="fxGlitterScale"></span><input type="number" id="fx-gl-scale" min="0" max="40" step="1"></label>
+          <label><span data-t="fxGlitterBalance"></span><input type="number" id="fx-gl-bal" min="-1" max="1" step="0.05"></label>
+          <label><span data-t="fxGlitterSpread"></span><input type="number" id="fx-gl-spread" min="0" max="1" step="0.05"></label>
+        </div>
+      </details>
+      <details open>
+        <summary data-t="fxIridescence"></summary>
+        <div class="fx-grid">
+          <label><span data-t="fxIridescenceStrength"></span><input type="number" id="fx-ir-strength" min="0" max="2" step="0.05"></label>
+          <label><span data-t="fxIridescenceScale"></span><input type="number" id="fx-ir-scale" min="0" max="20" step="0.5"></label>
+          <label><span data-t="fxIridescenceHue"></span><input type="number" id="fx-ir-hue" min="0" max="1" step="0.05"></label>
+        </div>
+      </details>
+      <details>
+        <summary data-t="fxOverlay"></summary>
+        <div class="fx-grid">
+          <label><span data-t="fxOverlayBlend"></span><select id="fx-ov-blend">
+            <option value="0" data-t="fxBlend0"></option><option value="1" data-t="fxBlend1"></option>
+            <option value="2" data-t="fxBlend2"></option><option value="3" data-t="fxBlend3"></option>
+            <option value="4" data-t="fxBlend4"></option>
+          </select></label>
+          <label><span data-t="fxOverlayStrength"></span><input type="number" id="fx-ov-strength" min="0" max="1" step="0.05"></label>
+          <label><span data-t="fxOverlayBrightness"></span><input type="number" id="fx-ov-brightness" min="0" max="2" step="0.05"></label>
+          <label><span data-t="fxOverlayRoughness"></span><input type="number" id="fx-ov-roughness" min="0" max="1" step="0.05"></label>
+          <label><span data-t="fxOverlayMetalness"></span><input type="number" id="fx-ov-metalness" min="0" max="1" step="0.05"></label>
+          <label><span data-t="fxOverlayMaterialStrength"></span><input type="number" id="fx-ov-mat" min="0" max="1" step="0.05"></label>
+          <label><span data-t="fxOverlayPearl"></span><input type="number" id="fx-ov-pearl" min="0" max="1" step="0.05"></label>
+          <label><span data-t="fxOverlayDurability"></span><input type="number" id="fx-ov-dur" min="0" max="1" step="0.05"></label>
+          <label class="check"><input type="checkbox" id="fx-ov-pat"><span data-t="fxOverlayPatternUV"></span></label>
+          <label class="check fx-ov-unique"><input type="checkbox" id="fx-ov-uniq"><span data-t="fxOverlayUniqueUV"></span></label>
+          <label class="fx-ov-unique"><span data-t="fxOverlayScale"></span><input type="number" id="fx-ov-scale" min="-10" max="10" step="0.1"></label>
+          <label class="fx-ov-unique"><span data-t="fxOverlayRotation"></span><input type="number" id="fx-ov-rot" min="-360" max="360" step="1"></label>
+          <label class="fx-ov-unique"><span data-t="fxOverlayOffsetX"></span><input type="number" id="fx-ov-ox" min="-1" max="1" step="0.05"></label>
+          <label class="fx-ov-unique"><span data-t="fxOverlayOffsetY"></span><input type="number" id="fx-ov-oy" min="-1" max="1" step="0.05"></label>
+        </div>
+      </details>
+    </section>
+    <section class="panel">
       <h3 data-t="layersTitle"></h3>
       <div class="layer-actions">
         <button id="add-layer" data-t="addLayer"></button>
@@ -407,6 +484,7 @@
 <input type="file" id="file-png" accept="image/*" hidden>
 <input type="file" id="file-image" accept="image/*" hidden>
 <input type="file" id="file-decal" accept="image/*" hidden>
+<input type="file" id="file-map" accept="image/*" hidden>
 
 <script>
 'use strict';
@@ -438,10 +516,20 @@ const app = {
   history: [], future: [], histBytes: 0, changed: false,
   form: { name: '', description: '', prefix: '', prefixEdited: false, rarity: 'ancient', durability: 1, wear: [0, 1], addItem: false, itemWear: 0.01, seed: 0 },
   mark2d: null, mark3d: null, decal: null, space: false,
-  finish: 'custom', fin: {},  // per finish: { colors (4 hex or null), roughness, pearl }
+  finish: 'custom', fin: {},  // per finish: { colors (4 hex or null), roughness, pearl, maps }
+  pattern: { enabled: false, scale: 2, offset: [0, 0], rotation: 0 },
+  effects: null,
 };
 const FINISH_INDEX = { custom: 0, gunsmith: 1, patina: 2 };
-function finishParams() { return app.fin[app.finish] || { colors: null, roughness: 0.6, pearl: 0 }; }
+const MAP_KEYS = { normal: 'mapNormal', roughness: 'mapRoughness', ao: 'mapAo', pearl: 'mapPearl',
+  material: 'mapMaterial', metalness: 'mapMetalness', overlay: 'mapOverlay', overlay_mask: 'mapOverlayMask' };
+const cloneJSON = x => JSON.parse(JSON.stringify(x));
+function finishParams() {
+  const key = app.finish;
+  if (!app.fin[key]) app.fin[key] = { colors: null, roughness: 0.6, pearl: 0, maps: {} };
+  if (!app.fin[key].maps) app.fin[key].maps = {};
+  return app.fin[key];
+}
 
 // ------------------------------------------------------------------ texts
 
@@ -590,6 +678,9 @@ precision highp float;
 in vec2 v_uv; in vec3 v_n; in vec3 v_vp;
 uniform sampler2D u_tex, u_shade; uniform vec4 u_mark; uniform vec2 u_light; uniform mat4 u_view;
 uniform vec3 u_fin; uniform vec3 u_cols[4];  // finish (0 custom, 1 gunsmith, 2 patina), roughness, pearlescence
+uniform vec4 u_pattern;  // enabled, scale, rotation in radians, unused
+uniform vec2 u_poffset;  // pattern offset
+uniform vec4 u_fx;       // glitter intensity, glitter scale, iridescence strength, hue shift
 out vec4 o;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 vec3 hue(vec3 c, float a) { const vec3 k = vec3(0.57735); float ca = cos(a); return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca); }
@@ -597,7 +688,13 @@ void main() {
   vec3 n = length(v_n) > 1e-8 ? normalize(v_n) : vec3(0.0, 0.0, 1.0);
   vec3 v = normalize(-v_vp);
   if (dot(n, v) < 0.0) n = -n;
-  vec3 c = texture(u_tex, v_uv).rgb;
+  vec2 puv = v_uv;
+  if (u_pattern.x > 0.5) {
+    vec2 d = (v_uv - 0.5) * u_pattern.y;
+    float ca = cos(u_pattern.z), sa = sin(u_pattern.z);
+    puv = vec2(d.x * ca - d.y * sa, d.x * sa + d.y * ca) + 0.5 + u_poffset;
+  }
+  vec3 c = texture(u_tex, puv).rgb;
   vec3 col;
   if (u_light.x > 0.5) {
     vec4 sh = texture(u_shade, v_uv);
@@ -612,7 +709,8 @@ void main() {
     vec3 l1 = normalize(vec3(-0.4, 0.75, 0.55)), l2 = normalize(vec3(0.75, 0.05, 0.35));
     float d1 = max(dot(n, l1), 0.0), d2 = max(dot(n, l2), 0.0), nv = max(dot(n, v), 1e-3);
     if (u_fin.z != 0.0) alb = clamp(hue(alb, u_fin.z * (1.0 - nv) * 0.7), 0.0, 1.0);  // pearlescence
-    float paint = u_fin.x < 0.5 ? 1.0 : (u_fin.x < 1.5 ? texture(u_tex, v_uv).a : 0.0);
+    if (u_fx.z > 0.0) alb = clamp(hue(alb, u_fx.w * 6.28318 * (1.0 - nv) * u_fx.z), 0.0, 1.0);
+    float paint = u_fin.x < 0.5 ? 1.0 : (u_fin.x < 1.5 ? texture(u_tex, puv).a : 0.0);
     float r = clamp(u_fin.y, 0.05, 1.0);
     float a2 = r * r * r * r, k = (r + 1.0) * (r + 1.0) / 8.0;
     vec3 h = normalize(l1 + v);
@@ -638,6 +736,12 @@ void main() {
       vec3 metal = f0 * env * mix(1.0, ao, 0.7) * 1.1 + (f0 + (1.0 - f0) * fres) * S * sun;
       metal = mix(metal, metal * pow(u_cols[3], vec3(2.2)) * 2.0, (1.0 - ao) * 0.5);
       col = mix(metal, painted, paint);
+    }
+    if (u_fx.x > 0.0) {
+      vec2 gp = floor(puv * max(u_fx.y, 1.0));
+      float gh = fract(sin(dot(gp, vec2(12.9898, 78.233))) * 43758.5453);
+      float sp = smoothstep(0.93, 1.0, gh) * min(u_fx.x, 5.0) * 0.11 * (0.35 + 0.65 * fres);
+      col += vec3(sp) * (0.7 + 0.3 * sin(gh * 30.0 + nv * 8.0));
     }
     col = pow(aces(col * 1.2), vec3(1.0 / 2.2));
   } else {
@@ -715,21 +819,22 @@ function program(vs, fs) {
   return { p, u };
 }
 
-let PM, PI, P2, samp2d, samp3d, sampSeam, idFbo = null;
+let PM, PI, P2, samp2d, samp3d, samp3dRepeat, sampSeam, idFbo = null;
 function initGL() {
   PM = program(MESH_VS, MESH_FS);
   PI = program(MESH_VS, ID_FS);
   P2 = program(QUAD_VS, VIEW2D_FS);
-  const sampler = (min, mag) => {
+  const sampler = (min, mag, wrap = gl.CLAMP_TO_EDGE) => {
     const s = gl.createSampler();
     gl.samplerParameteri(s, gl.TEXTURE_MIN_FILTER, min);
     gl.samplerParameteri(s, gl.TEXTURE_MAG_FILTER, mag);
-    gl.samplerParameteri(s, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.samplerParameteri(s, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.samplerParameteri(s, gl.TEXTURE_WRAP_S, wrap);
+    gl.samplerParameteri(s, gl.TEXTURE_WRAP_T, wrap);
     return s;
   };
   samp2d = sampler(gl.LINEAR_MIPMAP_LINEAR, gl.NEAREST);
   samp3d = sampler(gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
+  samp3dRepeat = sampler(gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR, gl.REPEAT);
   sampSeam = sampler(gl.LINEAR_MIPMAP_LINEAR, gl.NEAREST);
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
   if (aniso) gl.samplerParameterf(samp3d, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
@@ -818,12 +923,19 @@ function draw3d(r) {
   gl.clearColor(0.105, 0.115, 0.135, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST);
-  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, app.tex); gl.bindSampler(0, samp3d);
+  const pat = app.pattern || {};
+  const patOn = !!pat.enabled;
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, app.tex); gl.bindSampler(0, patOn ? samp3dRepeat : samp3d);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, app.shadeTex); gl.bindSampler(1, samp3d);
   gl.useProgram(PM.p);
   gl.uniform1i(PM.u.u_tex, 0);
   gl.uniform1i(PM.u.u_shade, 1);
   gl.uniform2f(PM.u.u_light, app.opts.gameLight ? 1 : 0, app.geo.normals ? 1 : 0);
+  gl.uniform4f(PM.u.u_pattern, patOn ? 1 : 0, +pat.scale || 1, (+pat.rotation || 0) * Math.PI / 180, 0);
+  const po = pat.offset || [0, 0];
+  gl.uniform2f(PM.u.u_poffset, patOn ? (+po[0] || 0) : 0, patOn ? (+po[1] || 0) : 0);
+  const fx = app.effects || {}, glx = fx.glitter || {}, ir = fx.iridescence || {};
+  gl.uniform4f(PM.u.u_fx, +glx.intensity || 0, +glx.scale || 25, +ir.strength || 0, ir.hue_shift ?? 0.5);
   const fp = finishParams();
   gl.uniform3f(PM.u.u_fin, FINISH_INDEX[app.finish], fp.roughness, fp.pearl);
   const cols = new Float32Array(12);
@@ -1981,6 +2093,14 @@ function blobBase64(blob) {
     fr.readAsDataURL(blob);
   });
 }
+function blobDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result));
+    fr.onerror = () => reject(new Error(t('errImage')));
+    fr.readAsDataURL(blob);
+  });
+}
 async function exportPng() {
   if (!app.geo) return;
   const blob = await compositePng(), a = document.createElement('a');
@@ -2055,6 +2175,7 @@ async function doBuild() {
         weapon: app.weapon, name: f.name || weaponTitle(app.weapon), description: f.description, prefix, rarity: f.rarity,
         durability: f.durability, wearRange: f.wear, size: app.S, addItem: f.addItem, wear: f.itemWear, seed: f.seed, png,
         finish: app.finish, colors: fp.colors, roughness: fp.roughness, pearlescence: fp.pearl, paint,
+        maps: fp.maps || {}, pattern: app.pattern, effects: app.effects,
       }),
     });
     app.info.skins = res.skins;
@@ -2104,7 +2225,25 @@ async function openSkin(s) {
   if (s.weapon !== app.weapon) return;
   try {
     const img = await loadImage(`/api/skin/${encodeURIComponent(s.kit)}/texture?t=${Date.now()}`);
-    app.fin[s.finish] = { colors: s.colors ? [...s.colors] : null, roughness: s.roughness, pearl: s.pearlescence };
+    const maps = {};
+    for (const slot of (Array.isArray(s.maps) ? s.maps : [])) {
+      try {
+        const r = await fetch(`/api/skin/${encodeURIComponent(s.kit)}/${encodeURIComponent(slot)}?t=${Date.now()}`);
+        if (r.ok) maps[slot] = await blobDataUrl(await r.blob());
+      } catch { /* a missing map source doesn't stop opening the skin */ }
+    }
+    app.fin[s.finish] = { colors: s.colors ? [...s.colors] : null, roughness: s.roughness, pearl: s.pearlescence, maps };
+    if (app.info && app.info.defaultPattern) {
+      app.pattern = { ...cloneJSON(s.pattern || app.info.defaultPattern), enabled: !!(s.pattern && s.pattern.enabled) };
+      if (app.pattern.enabled) {
+        app.pattern.scale = +(app.pattern.scale ?? 2);
+        app.pattern.offset = Array.isArray(app.pattern.offset) ? app.pattern.offset : [0, 0];
+        app.pattern.rotation = +(app.pattern.rotation ?? 0);
+      } else {
+        app.pattern = { enabled: false, scale: 2, offset: [0, 0], rotation: 0 };
+      }
+      app.effects = cloneJSON(s.effects || app.info.defaultEffects);
+    }
     setFinish(s.finish);
     if (s.paintMask) {
       // gunsmith: the bare metal goes to its own layer marked as metal
@@ -2290,6 +2429,82 @@ function status(tx) {
   $('#status-right').textContent = t('tip_' + app.tool);
 }
 
+// ------------------------------------------------------------------ extra maps, pattern, effects
+
+function renderMapSlots() {
+  const box = $('#map-list');
+  if (!box || !app.info) return;
+  const p = finishParams();
+  const meta = (app.info.finishes || {})[app.finish] || {};
+  const order = app.info.mapSlotOrder || Object.keys(MAP_KEYS);
+  const slots = order.filter(slot => (meta.mapSlots || []).includes(slot));
+  box.innerHTML = '';
+  for (const slot of slots) {
+    const has = !!p.maps[slot];
+    const row = document.createElement('div');
+    row.className = 'map-row' + (has ? ' has' : '');
+    row.innerHTML = `<button class="thumb checker" type="button" title="${t('mapChoose')}"></button>`
+      + `<span class="map-name" title="${t(MAP_KEYS[slot] || slot)}">${t(MAP_KEYS[slot] || slot)}</span>`
+      + `<button class="pick" type="button">${t('mapChoose')}</button>`
+      + `<button class="clear" type="button">${t('mapClear')}</button>`;
+    const thumb = row.querySelector('.thumb');
+    if (has) {
+      const im = document.createElement('img');
+      im.alt = '';
+      im.src = p.maps[slot];
+      thumb.appendChild(im);
+      thumb.style.border = '0';
+    }
+    const pick = () => { $('#file-map').dataset.slot = slot; $('#file-map').value = ''; $('#file-map').click(); };
+    thumb.onclick = pick;
+    row.querySelector('.pick').onclick = pick;
+    const clr = row.querySelector('.clear');
+    clr.disabled = !has;
+    clr.onclick = () => { delete p.maps[slot]; app.changed = true; renderMapSlots(); };
+    box.appendChild(row);
+  }
+}
+
+function syncPatternUI() {
+  if (!app.pattern) app.pattern = { enabled: false, scale: 2, offset: [0, 0], rotation: 0 };
+  const p = app.pattern;
+  const on = !!p.enabled;
+  $('#pat-enabled').checked = on;
+  $('#pat-scale').value = Math.round((+p.scale || 0) * 100);
+  $('#pat-rot').value = Math.round(+p.rotation || 0);
+  const off = p.offset || [0, 0];
+  $('#pat-ox').value = Math.round((+off[0] || 0) * 100);
+  $('#pat-oy').value = Math.round((+off[1] || 0) * 100);
+  $('#o-pat-scale').textContent = (+p.scale || 0).toFixed(2);
+  $('#o-pat-rot').textContent = Math.round(+p.rotation || 0) + '°';
+  $('#o-pat-ox').textContent = (+off[0] || 0).toFixed(2);
+  $('#o-pat-oy').textContent = (+off[1] || 0).toFixed(2);
+  for (const id of ['pat-scale-row', 'pat-rot-row', 'pat-ox-row', 'pat-oy-row'])
+    $('#' + id).classList.toggle('disabled', !on);
+  app.needRender = true;
+}
+
+function syncEffectsUI() {
+  if (!app.effects) return;
+  const e = app.effects, glx = e.glitter || {}, ir = e.iridescence || {}, ov = e.overlay || {};
+  const meta = ((app.info || {}).finishes || {})[app.finish] || {};
+  const put = (id, v) => { const el = $(id); if (el && document.activeElement !== el) el.value = v; };
+  put('#fx-gl-int', glx.intensity ?? 0); put('#fx-gl-scale', glx.scale ?? 25);
+  put('#fx-gl-bal', glx.rainbow_balance ?? 0.25); put('#fx-gl-spread', glx.rainbow_spread ?? 1);
+  put('#fx-ir-strength', ir.strength ?? 0); put('#fx-ir-scale', ir.scale ?? 2); put('#fx-ir-hue', ir.hue_shift ?? 0.5);
+  put('#fx-ov-blend', ov.blend_mode ?? 0); put('#fx-ov-strength', ov.strength ?? 1);
+  put('#fx-ov-brightness', ov.brightness ?? 1); put('#fx-ov-roughness', ov.roughness ?? 0.6);
+  put('#fx-ov-metalness', ov.metalness ?? 0); put('#fx-ov-mat', ov.material_strength ?? 1);
+  put('#fx-ov-pearl', ov.pearlescent_mask ?? 0); put('#fx-ov-dur', ov.durability ?? 0);
+  put('#fx-ov-scale', ov.scale ?? 1); put('#fx-ov-rot', ov.rotation ?? 0);
+  const off = ov.offset || [0, 0];
+  put('#fx-ov-ox', off[0] ?? 0); put('#fx-ov-oy', off[1] ?? 0);
+  $('#fx-ov-pat').checked = !!ov.uses_pattern_uvs;
+  $('#fx-ov-uniq').checked = !!ov.uses_unique_uvs;
+  $$('.fx-ov-unique').forEach(el => { el.style.display = meta.overlayUniqueUvs === false ? 'none' : ''; });
+  app.needRender = true;
+}
+
 // ------------------------------------------------------------------ wiring
 
 function bind() {
@@ -2315,6 +2530,53 @@ function bind() {
   };
   $('#decal-btn').onclick = () => $('#file-decal').click();
   $('#file-decal').onchange = e => { const f = e.target.files[0]; e.target.value = ''; startDecal(f); };
+  $('#file-map').onchange = e => {
+    const f = e.target.files[0], slot = e.target.dataset.slot;
+    e.target.value = '';
+    if (!f || !slot) return;
+    const fr = new FileReader();
+    fr.onload = () => {
+      const p = finishParams();
+      p.maps[slot] = String(fr.result);
+      app.changed = true;
+      renderMapSlots();
+    };
+    fr.onerror = () => toast(t('errImage'), true);
+    fr.readAsDataURL(f);
+  };
+  $('#pat-enabled').onchange = e => { app.pattern.enabled = e.target.checked; syncPatternUI(); };
+  $('#pat-scale').oninput = e => { app.pattern.scale = e.target.value / 100; syncPatternUI(); };
+  $('#pat-rot').oninput = e => { app.pattern.rotation = +e.target.value; syncPatternUI(); };
+  $('#pat-ox').oninput = e => { app.pattern.offset[0] = e.target.value / 100; syncPatternUI(); };
+  $('#pat-oy').oninput = e => { app.pattern.offset[1] = e.target.value / 100; syncPatternUI(); };
+  const fxNum = (id, group, key) => {
+    $(id).oninput = e => {
+      const v = parseFloat(e.target.value);
+      if (!Number.isFinite(v) || !app.effects) return;
+      app.effects[group][key] = v;
+      app.needRender = true;
+    };
+  };
+  fxNum('#fx-gl-int', 'glitter', 'intensity'); fxNum('#fx-gl-scale', 'glitter', 'scale');
+  fxNum('#fx-gl-bal', 'glitter', 'rainbow_balance'); fxNum('#fx-gl-spread', 'glitter', 'rainbow_spread');
+  fxNum('#fx-ir-strength', 'iridescence', 'strength'); fxNum('#fx-ir-scale', 'iridescence', 'scale');
+  fxNum('#fx-ir-hue', 'iridescence', 'hue_shift');
+  $('#fx-ov-blend').onchange = e => { if (app.effects) app.effects.overlay.blend_mode = +e.target.value | 0; };
+  for (const [id, key] of [['#fx-ov-strength', 'strength'], ['#fx-ov-brightness', 'brightness'],
+    ['#fx-ov-roughness', 'roughness'], ['#fx-ov-metalness', 'metalness'], ['#fx-ov-mat', 'material_strength'],
+    ['#fx-ov-pearl', 'pearlescent_mask'], ['#fx-ov-dur', 'durability'], ['#fx-ov-scale', 'scale'],
+    ['#fx-ov-rot', 'rotation']]) fxNum(id, 'overlay', key);
+  const fxOff = (id, index) => {
+    $(id).oninput = e => {
+      const v = parseFloat(e.target.value);
+      if (!Number.isFinite(v) || !app.effects) return;
+      if (!app.effects.overlay.offset) app.effects.overlay.offset = [0, 0];
+      app.effects.overlay.offset[index] = v;
+    };
+  };
+  fxOff('#fx-ov-ox', 0); fxOff('#fx-ov-oy', 1);
+  $('#fx-ov-pat').onchange = e => { if (app.effects) app.effects.overlay.uses_pattern_uvs = e.target.checked; };
+  $('#fx-ov-uniq').onchange = e => { if (app.effects) app.effects.overlay.uses_unique_uvs = e.target.checked; };
   $('#export-png').onclick = exportPng;
   $('#build').onclick = openBuild;
   $('#case-name').placeholder = t('caseName');
@@ -2510,6 +2772,9 @@ function setFinish(f) {
   $('#finish').value = f;
   store.set('finish', f);
   syncFinishUI();
+  renderMapSlots();
+  syncPatternUI();
+  syncEffectsUI();
   markAll();
   renderLayers();
   app.needRender = true;
@@ -2579,8 +2844,16 @@ async function init() {
   const rs = $('#f-rarity');
   for (const r of app.info.rarities) rs.appendChild(new Option((T.rarities || {})[r] || r, r));
   for (const [name, f] of Object.entries(app.info.finishes || {})) {
-    app.fin[name] = { colors: f.colors ? [...f.colors] : null, roughness: f.roughness, pearl: 0 };
+    app.fin[name] = { colors: f.colors ? [...f.colors] : null, roughness: f.roughness, pearl: 0, maps: {} };
   }
+  app.pattern = { enabled: false, scale: 2, offset: [0, 0], rotation: 0 };
+  app.effects = cloneJSON(app.info.defaultEffects || {
+    glitter: { intensity: 0, scale: 25, rainbow_balance: 0.25, rainbow_spread: 1 },
+    iridescence: { strength: 0, scale: 2, hue_shift: 0.5 },
+    overlay: { blend_mode: 0, brightness: 1, strength: 1, roughness: 0.6, metalness: 0,
+      material_strength: 1, pearlescent_mask: 0, durability: 0, uses_pattern_uvs: false,
+      uses_unique_uvs: false, scale: 1, rotation: 0, offset: [0, 0] },
+  });
   setFinish(store.get('finish', 'custom'));
   await selectWeapon(store.get('weapon', 'ak47'));
 }

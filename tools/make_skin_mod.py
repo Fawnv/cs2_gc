@@ -78,6 +78,50 @@ FINISHES = {
                "source": "example_patina", "colors": ["ffffff", "ffffff", "bac1c8", "3d3d3d"], "roughness": 0.4},
 }
 WORKSHOP = "items/assets/paintkits/workshop/"
+# the extended workshop materials add metalness, overlay, glitter/iridescence and more; they are used only
+# when a skin asks for something the simple workshop example doesn't have
+EXTENDED_TEMPLATES = {
+    "custom": "workshop/paintkits/templates/custom_paint_job_extended",
+    "gunsmith": "workshop/paintkits/templates/gunsmith_extended",
+    "patina": "workshop/paintkits/templates/patina_extended",
+}
+# extra texture maps a skin can carry: the material switch, texture variable and how the map is encoded
+MAP_SLOTS = {
+    "normal": {"enable": "g_bUseNormalMap", "texture": "g_tNormal", "kind": "normal"},
+    "roughness": {"enable": "g_bUseRoughness", "texture": "g_tPaintRoughness", "kind": "gray",
+                  "flags": [("F_ROUGHNESS_TEXTURE", 0), ("F_ROUGHNESS_MODE", 1)]},
+    "ao": {"enable": "g_bOverrideAmbientOcclusion", "texture": "g_tFinalAmbientOcclusion", "kind": "gray"},
+    "pearl": {"enable": "g_bUsePearlescenceMask", "texture": "g_tPearlescenceMask", "kind": "gray",
+              "flags": [("F_PEARLESCENCE_MASK", 0)]},
+    "material": {"enable": "g_bOverrideDefaultMasks", "texture": "g_tPaintByNumberMasks", "kind": "color",
+                 "extra_enable": "g_bUsePaintByNumberMasks"},
+    "metalness": {"enable": "g_bUseMetalness", "texture": "g_tPaintMetalness", "kind": "gray",
+                  "flags": [("F_METALNESS_TEXTURE", 0)], "extended": True},
+    "overlay": {"enable": "g_bUseOverlay", "texture": "g_tOverlay", "kind": "color",
+                "flags": [("F_OVERLAY_TEXTURE", 0)], "extended": True},
+    "overlay_mask": {"enable": "g_bUseOverlayMask", "texture": "g_tOverlayMask", "kind": "gray",
+                     "flags": [("F_OVERLAY_MASK", 0)], "extended": True},
+}
+MAP_SLOT_ORDER = list(MAP_SLOTS)
+BASELINE_MAP_SLOTS = {
+    "custom": ["normal", "roughness", "ao", "pearl"],
+    "gunsmith": ["normal", "roughness", "ao", "pearl", "material"],
+    "patina": ["normal", "roughness", "ao", "pearl", "material"],
+}
+EXTENDED_MAP_SLOTS = {
+    "custom": ["normal", "roughness", "ao", "pearl", "metalness", "overlay", "overlay_mask"],
+    "gunsmith": ["normal", "roughness", "ao", "pearl", "material", "metalness", "overlay", "overlay_mask"],
+    "patina": ["normal", "roughness", "ao", "pearl", "material", "overlay"],
+}
+DEFAULT_PATTERN = {"enabled": False, "scale": 1.0, "offset": [0.0, 0.0], "rotation": 0.0}
+DEFAULT_EFFECTS = {
+    "glitter": {"intensity": 0.0, "scale": 25.0, "rainbow_balance": 0.25, "rainbow_spread": 1.0},
+    "iridescence": {"strength": 0.0, "scale": 2.0, "hue_shift": 0.5},
+    "overlay": {"blend_mode": 0, "brightness": 1.0, "strength": 1.0, "roughness": 0.6, "metalness": 0.0,
+                "material_strength": 1.0, "pearlescent_mask": 0.0, "durability": 0.0,
+                "uses_pattern_uvs": False, "uses_unique_uvs": False, "scale": 1.0,
+                "rotation": 0.0, "offset": [0.0, 0.0]},
+}
 FIRST_ID = 20100
 ICON_W, ICON_H = 512, 384
 ICON_GENERATED = "panorama/images/econ/default_generated/{weapon}_{kit}_{wear}_png.vtex_c"
@@ -492,6 +536,31 @@ def load_mask(path, size):
     return np.asarray(img.convert("L").resize((size, size), Image.LANCZOS), np.float32) / 255
 
 
+def load_map_picture(path, size, kind):
+    """An extra map picture prepared for its slot: grey for single-channel maps, RGBA otherwise."""
+    img = Image.open(path)
+    img.load()
+    if kind == "gray":
+        return np.asarray(img.convert("L").resize((size, size), Image.LANCZOS))
+    return np.asarray(img.convert("RGBA").resize((size, size), Image.LANCZOS))
+
+
+def encode_map_texture(img, kind, template_red2):
+    """A map picture -> vtex_c: BC5 normals, BC4 greyscale masks, DXT colour/overlay maps."""
+    h = img.shape[0]
+    if kind == "normal":
+        rgba = img if img.ndim == 3 and img.shape[-1] == 4 else np.dstack([img, np.full(img.shape[:2], 255, np.uint8)])
+        data = s2.encode_bc5(rgba)
+        return s2.build_texture(None, s2.FMT_ATI2N, [(data, img.shape[1], h)], 0, s2.fallback_bits(rgba), template_red2)
+    if kind == "gray":
+        gray = img if img.ndim == 2 else img[..., 0]
+        gray = gray.astype(np.uint8)
+        rgba = np.dstack([gray, gray, gray, np.full(gray.shape, 255, np.uint8)])
+        data = s2.encode_bc4(gray)
+        return s2.build_texture(None, s2.FMT_ATI1N, [(data, img.shape[1], h)], 0, s2.fallback_bits(rgba), template_red2)
+    return encode_paint(img, template_red2)
+
+
 def encode_paint(rgba, template_red2):
     alpha = rgba[..., 3].min() < 255
     fmt = s2.FMT_DXT5 if alpha else s2.FMT_DXT1
@@ -507,7 +576,48 @@ def encode_paint(rgba, template_red2):
 
 # ------------------------------------------------------------------------- icon
 
-def render_icon(frame, tex_rgb, scale=2):
+# pattern placement in the editor's preview (the game applies the material's placement variables itself)
+def pattern_uv(u, v, pattern):
+    if not pattern or not pattern.get("enabled"):
+        return u, v
+    rad = np.deg2rad(float(pattern.get("rotation", 0.0)))
+    cos, sin = np.cos(rad), np.sin(rad)
+    scale = float(pattern.get("scale", 2.0))
+    du, dv = (u - 0.5) * scale, (v - 0.5) * scale
+    x = du * cos - dv * sin + 0.5 + float(pattern.get("offset", [0, 0])[0])
+    y = du * sin + dv * cos + 0.5 + float(pattern.get("offset", [0, 0])[1])
+    return x, y
+
+
+def sample_wrap(picture, u, v):
+    """Bilinear RGBA sample that repeats outside 0..1 (the pattern texture wraps)."""
+    h, w = picture.shape[:2]
+    x = (u % 1.0) * w
+    y = (v % 1.0) * h
+    x0 = np.floor(x).astype(int) % w
+    y0 = np.floor(y).astype(int) % h
+    x1, y1 = (x0 + 1) % w, (y0 + 1) % h
+    fx, fy = (x - np.floor(x))[..., None], (y - np.floor(y))[..., None]
+    p = picture.astype(np.float32)
+    return (p[y0, x0] * (1 - fx) * (1 - fy) + p[y0, x1] * fx * (1 - fy)
+            + p[y1, x0] * (1 - fx) * fy + p[y1, x1] * fx * fy)
+
+
+def pattern_preview(rgba, pattern, size):
+    """A flat size x size preview of the albedo with the pattern placement applied."""
+    pic = np.asarray(Image.fromarray(rgba, "RGBA").resize((size, size), Image.LANCZOS))[..., :3]
+    if not pattern or not pattern.get("enabled"):
+        out = pic
+    else:
+        u = (np.arange(size, dtype=np.float32) + 0.5) / size
+        u, v = np.meshgrid(u, u)
+        # the preview is a square; map from its centre like the material's Texture Placement
+        pu, pv = pattern_uv(u, v, pattern)
+        out = np.clip(np.rint(sample_wrap(pic, pu, pv)), 0, 255).astype(np.uint8)
+    return np.dstack([out, np.full(out.shape[:2], 255, np.uint8)])
+
+
+def render_icon(frame, tex_rgb, scale=2, pattern=None):
     """Draw the weapon from the side (orthographic) with the paint texture: every texel of the position
     map is a 2x2 dot, the nearest dot wins, shading from the position map's normals."""
     W, H = ICON_W * scale, ICON_H * scale
@@ -523,7 +633,12 @@ def render_icon(frame, tex_rgb, scale=2):
     facing = np.abs(n[:, frame.depth_axis])
     top = np.clip(n[:, frame.height_axis] * (1 if frame.flip_v else -1), 0, 1)  # lit a little from above
     light = 0.3 + 0.6 * facing + 0.25 * top
-    rgb = np.clip(tex_rgb[valid].astype(np.float32) * light[:, None], 0, 255)
+    if pattern and pattern.get("enabled"):
+        pu, pv = pattern_uv(u, v, pattern)
+        colors = sample_wrap(tex_rgb, pu, pv)[..., :3]
+    else:
+        colors = tex_rgb[valid, :3].astype(np.float32)
+    rgb = np.clip(colors.astype(np.float32) * light[:, None], 0, 255)
     order = np.argsort(d)  # far first, the near side overwrites
     canvas = np.zeros((H, W, 3), np.float32)
     count = np.zeros((H, W), np.int32)
@@ -558,14 +673,14 @@ def encode_icon(rgba, template_res_blob):
 # ------------------------------------------------------------------- material
 
 def material_variables(root):
-    """{name: Node} of the material's variables (m_strName ...)."""
+    """{name: [Node, ...]} of the material's variables (m_strName ...), keeping duplicate names."""
     found = {}
 
     def walk(n):
         if n.t == s2.T_OBJECT:
             name = n.get("m_strName")
             if name is not None and name.t == s2.T_STRING:
-                found.setdefault(name.v, n)
+                found.setdefault(name.v, []).append(n)
             for _, _, child in n.v:
                 walk(child)
         elif isinstance(n.v, list):
@@ -575,6 +690,137 @@ def material_variables(root):
     return found
 
 
+def supported_map_slots(finish, extended=None):
+    if extended is None:
+        return list(EXTENDED_MAP_SLOTS[finish])
+    return list(EXTENDED_MAP_SLOTS[finish] if extended else BASELINE_MAP_SLOTS[finish])
+
+
+def normalize_pattern(pattern):
+    if pattern is None or pattern is False:
+        return dict(DEFAULT_PATTERN, offset=[0.0, 0.0])
+    if pattern is True:
+        pattern = {"enabled": True}
+    if not isinstance(pattern, dict):
+        pattern = {}
+    if not pattern.get("enabled"):
+        return dict(DEFAULT_PATTERN, offset=[0.0, 0.0])
+
+    def clamp(value, lo, hi):
+        return min(hi, max(lo, float(value)))
+
+    scale = clamp(pattern.get("scale", 2.0), -10.0, 10.0)
+    offset = pattern.get("offset", [0.0, 0.0])
+    if isinstance(offset, dict):
+        ox, oy = offset.get("x", 0.0), offset.get("y", 0.0)
+    elif isinstance(offset, (list, tuple)) and len(offset) >= 2:
+        ox, oy = offset[0], offset[1]
+    else:
+        ox = pattern.get("offsetX", 0.0)
+        oy = pattern.get("offsetY", 0.0)
+    return {"enabled": True, "scale": scale, "offset": [clamp(ox, -1.0, 1.0), clamp(oy, -1.0, 1.0)],
+            "rotation": clamp(pattern.get("rotation", 0.0), -360.0, 360.0)}
+
+
+def normalize_effects(effects):
+    """The extended material effects as a complete, clamped structure (defaults don't force extended)."""
+    effects = effects if isinstance(effects, dict) else {}
+
+    def part(name):
+        value = effects.get(name)
+        return value if isinstance(value, dict) else effects
+
+    def pick(d, *names):
+        for name in names:
+            if name in d and d[name] is not None:
+                return d[name]
+        return None
+
+    def num(d, names, default, lo, hi):
+        value = pick(d, *names)
+        if value is None:
+            return float(default)
+        try:
+            return min(hi, max(lo, float(value)))
+        except (TypeError, ValueError):
+            return float(default)
+
+    def boolean(d, names, default):
+        value = pick(d, *names)
+        if value is None:
+            return bool(default)
+        if isinstance(value, str):
+            return value.strip().lower() not in ("", "0", "false", "off", "no")
+        return bool(value)
+
+    g, i, o = part("glitter"), part("iridescence"), part("overlay")
+    out = {
+        "glitter": {
+            "intensity": num(g, ("intensity", "glitterIntensity", "glitter_intensity"), 0.0, 0.0, 5.0),
+            "scale": num(g, ("scale", "glitterScale", "glitter_scale"), 25.0, 0.0, 40.0),
+            "rainbow_balance": num(g, ("rainbow_balance", "rainbowBalance", "glitterRainbowBalance"),
+                                   0.25, -1.0, 1.0),
+            "rainbow_spread": num(g, ("rainbow_spread", "rainbowSpread", "glitterRainbowSpread"),
+                                  1.0, 0.0, 1.0),
+        },
+        "iridescence": {
+            "strength": num(i, ("strength", "iridescenceStrength", "iridescent_strength"), 0.0, 0.0, 2.0),
+            "scale": num(i, ("scale", "iridescenceScale", "iridescent_scale"), 2.0, 0.0, 20.0),
+            "hue_shift": num(i, ("hue_shift", "hueShift", "iridescent_hue_shift"), 0.5, 0.0, 1.0),
+        },
+        "overlay": {
+            "blend_mode": int(round(num(o, ("blend_mode", "blendMode", "overlayBlendMode"), 0,
+                                           0, 4))),
+            "brightness": num(o, ("brightness", "overlayBrightness"), 1.0, 0.0, 2.0),
+            "strength": num(o, ("strength", "overlayStrength"), 1.0, 0.0, 1.0),
+            "roughness": num(o, ("roughness", "overlayRoughness"), 0.6, 0.0, 1.0),
+            "metalness": num(o, ("metalness", "overlayMetalness"), 0.0, 0.0, 1.0),
+            "material_strength": num(o, ("material_strength", "materialStrength", "overlayMaterialStrength"),
+                                     1.0, 0.0, 1.0),
+            "pearlescent_mask": num(o, ("pearlescent_mask", "pearlescentMask", "overlayPearlescentMask"),
+                                    0.0, 0.0, 1.0),
+            "durability": num(o, ("durability", "overlayDurability"), 0.0, 0.0, 1.0),
+            "uses_pattern_uvs": boolean(o, ("uses_pattern_uvs", "usesPatternUvs", "overlayUsesPatternUVs"),
+                                        False),
+            "uses_unique_uvs": boolean(o, ("uses_unique_uvs", "usesUniqueUvs", "overlayUsesUniqueUVs"), False),
+            "scale": num(o, ("scale", "overlayScale"), 1.0, -10.0, 10.0),
+            "rotation": num(o, ("rotation", "overlayRotation"), 0.0, -360.0, 360.0),
+            "offset": [0.0, 0.0],
+        },
+    }
+    offset = pick(o, "offset", "overlayOffset")
+    if isinstance(offset, dict):
+        ox, oy = offset.get("x", 0.0), offset.get("y", 0.0)
+    elif isinstance(offset, (list, tuple)) and len(offset) >= 2:
+        ox, oy = offset[0], offset[1]
+    else:
+        ox = pick(o, "offsetX", "overlayOffsetX") or 0.0
+        oy = pick(o, "offsetY", "overlayOffsetY") or 0.0
+    try:
+        out["overlay"]["offset"] = [min(1.0, max(-1.0, float(ox))), min(1.0, max(-1.0, float(oy)))]
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
+def effects_changed(effects):
+    return normalize_effects(effects) != normalize_effects(None)
+
+
+def resolve_extended(finish, maps=None, effects=None):
+    """Whether the extended template is needed for these request maps/effects."""
+    slots = set((maps or {}).keys())
+    if any(slot not in BASELINE_MAP_SLOTS[finish] for slot in slots):
+        return True
+    return effects_changed(effects)
+
+
+def material_template(finish, extended=False):
+    if extended:
+        return EXTENDED_TEMPLATES[finish] + ".vcompmat"
+    return f"weapons/paints/workshop/{FINISHES[finish]['example']}.vcompmat"
+
+
 def hex_rgb(text):
     text = text.strip().lstrip("#")
     if not re.fullmatch(r"[0-9a-fA-F]{6}", text):
@@ -582,43 +828,180 @@ def hex_rgb(text):
     return [int(text[i:i + 2], 16) for i in (0, 2, 4)]
 
 
-def build_material(game, texture_path, finish="custom", colors=None, roughness=None, pearlescence=None):
-    """Valve's workshop example of the finish with our texture. Colors (four hex strings), roughness and
-    pearlescence (-6..6) replace the example's values; the texture always maps 1:1 onto the layout."""
+def build_material(game, texture_path, finish="custom", colors=None, roughness=None, pearlescence=None,
+                   maps=None, pattern=None, effects=None, extended=None):
+    """A workshop material (or its extended variant when needed) with our texture and extra maps.
+    Colors (four hex strings), roughness, pearlescence, pattern placement and effects replace the
+    template's values; duplicate variables in the template are all updated."""
     spec = FINISHES[finish]
-    res = s2.Resource.parse(game.read(f"weapons/paints/workshop/{spec['example']}.vcompmat_c"))
-    old_vtex = WORKSHOP + spec["texture"] + ".vtex"
-    template_source = WORKSHOP + spec["source"]
+    maps = dict(maps or {})
+    pattern = normalize_pattern(pattern)
+    effects = normalize_effects(effects)
+    if extended is None:
+        extended = resolve_extended(finish, maps, effects)
+    template = material_template(finish, extended)
+    res = s2.Resource.parse(game.read(template + "_c"))
+
+    # Read the template paths from a separate tree before string replacement, so the path edits and
+    # the DATA node edits never disagree about the string table.
+    probe = s2.KV3(res.block("DATA"))
+    probe_root = probe.nodes()
+    probe_vars = material_variables(probe_root)
+
+    def var_field(name, field):
+        nodes = probe_vars.get(name) or []
+        if not nodes:
+            return None
+        node = nodes[0].get(field)
+        return node.plain() if node is not None else None
+
+    old_runtime = var_field("g_tPattern", "m_strTextureRuntimeResourcePath")
+    old_content = var_field("g_tPattern", "m_strTextureContentAssetPath")
+    if not old_runtime or not old_content:
+        sys.exit("the template material changed: no g_tPattern texture paths")
     source = texture_path.rsplit("_png_", 1)[0]
-    mapping = {old_vtex: texture_path, template_source + ".tga": source + ".png", template_source + ".txt": source + ".txt"}
-    for fourcc in ("DATA", "RED2"):
-        kv = s2.KV3(res.block(fourcc))
-        hits = kv.replace_strings(mapping)
-        if fourcc == "DATA" and hits < 1:
-            sys.exit("the template material changed: no texture path to replace")
-        if fourcc == "DATA":
-            root = kv.nodes()
-            var = material_variables(root)
-            changes = {("g_bIgnoreWeaponSizeScale", "m_bValueBoolean"): True}
-            if roughness is not None:
-                changes[("g_flPaintRoughness", "m_flValueFloatX")] = min(1.0, max(0.0, float(roughness)))
-            if pearlescence is not None:
-                changes[("g_flPearlescentScale", "m_flValueFloatX")] = min(6.0, max(-6.0, float(pearlescence)))
-            for (name, field), value in changes.items():
-                node = var.get(name) and var[name].get(field)
-                if node is None:
-                    sys.exit(f"the template material changed: no {name}")
-                node.set(value)
-            for i, color in enumerate(colors or []):
-                node = var.get(f"g_vColor{i}") and var[f"g_vColor{i}"].get("m_cValueColor4")
-                if node is None:
-                    sys.exit(f"{finish} has no colors")
-                for channel, value in zip(node.v, hex_rgb(color)):
-                    channel.set(value)
-            kv.encode(root)
-        res.set_block(fourcc, kv.build())
-    refs = [p for _, p in s2.read_rerl(res.block("RERL"))]
-    refs = [texture_path if p == old_vtex else p for p in refs]
+    new_content = source + ".png"
+    old_stem = old_content.rsplit(".", 1)[0]
+    mapping = {
+        old_runtime: texture_path,
+        old_content: new_content,
+        old_stem + ".txt": source + ".txt",
+    }
+
+    for slot, runtime in maps.items():
+        if slot not in MAP_SLOTS:
+            sys.exit(f"unknown map slot '{slot}'")
+        if slot not in EXTENDED_MAP_SLOTS[finish]:
+            sys.exit(f"{finish} has no {slot} map")
+        slot_spec = MAP_SLOTS[slot]
+        old_runtime = var_field(slot_spec["texture"], "m_strTextureRuntimeResourcePath")
+        old_content = var_field(slot_spec["texture"], "m_strTextureContentAssetPath")
+        if not old_runtime or not old_content:
+            sys.exit(f"the template material changed: no {slot} texture path")
+        base = runtime.rsplit("_png_", 1)[0]
+        mapping[old_runtime] = runtime
+        mapping[old_content] = base + ".png"
+        mapping[old_content.rsplit(".", 1)[0] + ".txt"] = base + ".txt"
+
+    old_refs = [p for _, p in s2.read_rerl(res.block("RERL"))]
+    refs = [mapping.get(p, p) for p in old_refs]
+    for runtime in maps.values():
+        if runtime not in refs:
+            refs.append(runtime)
+
+    # RED2 only carries dependency strings, no live nodes
+    red2 = s2.KV3(res.block("RED2"))
+    red2.replace_strings(mapping)
+    res.set_block("RED2", red2.build())
+
+    kv = s2.KV3(res.block("DATA"))
+    if kv.replace_strings(mapping) < 1:
+        sys.exit("the template material changed: no texture path to replace")
+    root = kv.nodes()
+    var = material_variables(root)
+
+    def set_var(name, field, value, required=False):
+        nodes = var.get(name) or []
+        if not nodes:
+            if required:
+                sys.exit(f"the template material changed: no {name}")
+            return
+        hit = False
+        for node in nodes:
+            field_node = node.get(field)
+            if field_node is not None:
+                field_node.set(value)
+                hit = True
+        if not hit and required:
+            sys.exit(f"the template material changed: no {name}.{field}")
+
+    def set_bool(name, value, required=False):
+        set_var(name, "m_bValueBoolean", bool(value), required)
+
+    def set_float(name, value, required=False):
+        set_var(name, "m_flValueFloatX", float(value), required)
+
+    def set_int(name, value, required=False):
+        set_var(name, "m_nValueIntX", int(value), required)
+
+    def set_vec2(name, x, y, required=False):
+        set_var(name, "m_flValueFloatX", float(x), required)
+        set_var(name, "m_flValueFloatY", float(y), required)
+
+    set_bool("g_bIgnoreWeaponSizeScale", True, required=True)
+    if roughness is not None:
+        set_float("g_flPaintRoughness", min(1.0, max(0.0, float(roughness))), required=True)
+    if pearlescence is not None:
+        set_float("g_flPearlescentScale", min(6.0, max(-6.0, float(pearlescence))), required=True)
+
+    # texture placement / pattern toggle (all templates carry these)
+    set_float("g_flPatternTexCoordScale", pattern["scale"], required=pattern["enabled"])
+    set_float("g_flPatternTexCoordRotation", pattern["rotation"], required=pattern["enabled"])
+    set_vec2("g_vPatternTexCoordOffset", pattern["offset"][0], pattern["offset"][1],
+             required=pattern["enabled"])
+
+    # extra texture maps: enable the switches and keep the shader feature flags at 0 (the textures
+    # themselves are selected by the paths); disable every map the skin doesn't use
+    for slot in MAP_SLOT_ORDER:
+        slot_spec = MAP_SLOTS[slot]
+        if slot_spec["enable"] not in var:
+            if slot in maps:
+                sys.exit(f"the template material has no {slot} map support")
+            continue
+        present = slot in maps
+        set_bool(slot_spec["enable"], present, required=present)
+        if slot_spec.get("extra_enable") in var:
+            set_bool(slot_spec["extra_enable"], present)
+        for flag_name, flag_value in slot_spec.get("flags", []):
+            set_int(flag_name, flag_value, required=False)
+    for slot in maps:
+        if MAP_SLOTS[slot]["enable"] not in var:
+            sys.exit(f"the template material has no {slot} map support")
+
+    # extended effects
+    if "g_fGlitterIntensity" in var:
+        gl = effects["glitter"]
+        set_float("g_fGlitterIntensity", gl["intensity"], required=True)
+        set_float("g_fGlitterScale", gl["scale"])
+        set_float("g_fGlitterRainbowBalance", gl["rainbow_balance"])
+        set_float("g_fGlitterRainbowSpread", gl["rainbow_spread"])
+        set_int("F_GLITTER", 1 if gl["intensity"] > 0 else 0)
+    if "g_flIridescentStrength" in var:
+        ir = effects["iridescence"]
+        set_float("g_flIridescentStrength", ir["strength"], required=True)
+        set_float("g_flIridescentScale", ir["scale"])
+        set_float("g_flIridescentHueShift", ir["hue_shift"])
+        set_int("F_IRIDESCENCE", 1 if ir["strength"] > 0 else 0)
+    if "F_OVERLAY_BLEND_MODE" in var:
+        ov = effects["overlay"]
+        set_int("F_OVERLAY_BLEND_MODE", ov["blend_mode"], required=True)
+        for var_name, key in (("g_fOverlayBrightness", "brightness"), ("g_fOverlayStrength", "strength"),
+                              ("g_fOverlayRoughness", "roughness"), ("g_fOverlayMetalness", "metalness"),
+                              ("g_fOverlayMaterialStrength", "material_strength"),
+                              ("g_fOverlayPearlescentMask", "pearlescent_mask"),
+                              ("g_fOverlayDurability", "durability")):
+            set_float(var_name, ov[key], required=False)
+        set_bool("g_bOverlayUsesPatternUVs", ov["uses_pattern_uvs"], required=False)
+        set_bool("g_bOverlayUsesUniqueUVs", ov["uses_unique_uvs"], required=False)
+        set_float("g_flOverlayTexCoordScale", ov["scale"], required=False)
+        set_float("g_flOverlayTexCoordRotation", ov["rotation"], required=False)
+        set_vec2("g_vOverlayTexCoordOffset", ov["offset"][0], ov["offset"][1], required=False)
+
+    for i, color in enumerate(colors or []):
+        nodes = var.get(f"g_vColor{i}") or []
+        if not nodes:
+            # the extended patina material has no legacy color slots; the default palette is simply unused
+            continue
+        rgb = hex_rgb(color)
+        for node in nodes:
+            color_node = node.get("m_cValueColor4")
+            if color_node is None:
+                continue
+            for channel, value in zip(color_node.v, rgb):
+                channel.set(value)
+
+    kv.encode(root)
+    res.set_block("DATA", kv.build())
     res.set_block("RERL", s2.build_rerl(refs))
     return res.build()
 
@@ -800,11 +1183,34 @@ def make_skin(game, mod, weapon, picture, args, used_ids, log=print):
     colors = getattr(args, "colors", None) or spec["colors"]
     roughness = getattr(args, "roughness", None)
     pearlescence = getattr(args, "pearlescence", None)
+    pattern = normalize_pattern(getattr(args, "pattern", None))
+    effects = normalize_effects(getattr(args, "effects", None))
+    map_sources = dict(getattr(args, "maps", None) or {})
+    for slot in map_sources:
+        if slot not in MAP_SLOTS:
+            sys.exit(f"unknown map slot '{slot}'")
+        if slot not in EXTENDED_MAP_SLOTS[finish]:
+            sys.exit(f"the {finish} finish has no '{slot}' map")
+    extended = resolve_extended(finish, map_sources, effects)
 
     digest = hashlib.sha1(rgba.tobytes()).hexdigest()[:8]
     texture_path = f"items/assets/paintkits/cs2gc/{kit}_png_{digest}.vtex"
     material_path = f"weapons/paints/cs2gc/{kit}.vcompmat"
     template_red2 = s2.Resource.parse(game.read(WORKSHOP + spec["texture"] + ".vtex_c")).block("RED2")
+
+    map_files, map_runtimes, map_meta = {}, {}, {}
+    for slot in [s for s in MAP_SLOT_ORDER if s in map_sources]:
+        source_path = map_sources[slot]
+        if not os.path.isfile(source_path):
+            sys.exit(f"no {slot} map picture: {source_path}")
+        kind = MAP_SLOTS[slot]["kind"]
+        map_img = load_map_picture(source_path, size, kind)
+        map_blob = encode_map_texture(map_img, kind, template_red2)
+        map_digest = hashlib.sha1(map_img.tobytes()).hexdigest()[:8]
+        map_runtime = f"items/assets/paintkits/cs2gc/{kit}_{slot}_png_{map_digest}.vtex"
+        map_runtimes[slot] = map_runtime
+        map_files[map_runtime + "_c"] = map_blob
+        map_meta[slot] = {"texture": map_runtime, "image": os.path.abspath(source_path)}
 
     old = mod.skins.get(kit)
     paint_id = old["id"] if old else next(i for i in range(args.id or FIRST_ID, 65535) if i not in used_ids)
@@ -817,8 +1223,10 @@ def make_skin(game, mod, weapon, picture, args, used_ids, log=print):
     if weapon.gear:  # the game won't draw the paint kit: the skin replaces the grenade's own texture
         files, replace = weapon.skin_files(kit, rgb, paint if finish == "gunsmith" else None, finish, size)
     files[texture_path + "_c"] = encode_paint(rgba, template_red2)
-    files[material_path + "_c"] = build_material(game, texture_path, finish, colors, roughness, pearlescence)
-    icon = render_icon(frame, rgb)
+    files.update(map_files)
+    files[material_path + "_c"] = build_material(game, texture_path, finish, colors, roughness, pearlescence,
+                                                 maps=map_runtimes, pattern=pattern, effects=effects, extended=extended)
+    icon = render_icon(frame, rgb, pattern=pattern)
     if weapon.gear and icon_rgba is not None and getattr(frame, "iou", 0) < GEAR_MIN_IOU:
         icon = icon_rgba  # the painted part is a small piece of it (the molotov's rag and cap): the game's icon
     icon_blob = encode_icon(icon, game.read(ICON_BASE.format(weapon=weapon.name)) if icon_tex else None)
@@ -829,7 +1237,7 @@ def make_skin(game, mod, weapon, picture, args, used_ids, log=print):
 
     previews = os.path.join(mod.dir, "previews")
     os.makedirs(previews, exist_ok=True)
-    small = Image.fromarray(rgba[..., :3]).resize((ICON_H, ICON_H), Image.LANCZOS).convert("RGBA")
+    small = Image.fromarray(pattern_preview(rgba, pattern, ICON_H), "RGBA")
     sheet = Image.new("RGBA", (ICON_W + ICON_H, ICON_H), (40, 40, 40, 255))
     sheet.alpha_composite(Image.fromarray(icon, "RGBA"), (0, 0))
     sheet.alpha_composite(small, (ICON_W, 0))
@@ -846,6 +1254,8 @@ def make_skin(game, mod, weapon, picture, args, used_ids, log=print):
         "finish": finish, "durability": args.durability, "colors": colors,
         "roughness": spec["roughness"] if roughness is None else roughness,
         "pearlescence": 0.0 if pearlescence is None else pearlescence,
+        "maps": map_meta, "pattern": pattern, "effects": effects, "extended": bool(extended),
+        "template": material_template(finish, extended),
     }
     if replace:  # the newest skin of a grenade is the one the game shows
         for other in mod.skins.values():
@@ -893,6 +1303,37 @@ def main():
     ap.add_argument("--roughness", type=float, help="0 (glossy) .. 1 (matte), default from the finish")
     ap.add_argument("--pearlescence", type=float, help="-6..6, color shift with the viewing angle (0 = none)")
     ap.add_argument("--paint-mask", help="gunsmith: grey picture over the layout, white = paint, black = bare metal")
+    ap.add_argument("--map", nargs=2, action="append", default=[], metavar=("SLOT", "IMAGE"),
+                    help="extra texture map, repeatable: normal, roughness, ao, pearl, material, "
+                         "metalness, overlay, overlay_mask (which slots a finish has depends on it)")
+    ap.add_argument("--pattern", action="store_true",
+                    help="repeat the texture over the weapon as a pattern (Texture Placement)")
+    ap.add_argument("--pattern-scale", type=float, default=2.0, help="with --pattern: texture scale")
+    ap.add_argument("--pattern-offset", type=float, nargs=2, default=(0.0, 0.0), metavar=("X", "Y"),
+                    help="with --pattern: texture offset, -1..1")
+    ap.add_argument("--pattern-rotation", type=float, default=0.0, help="with --pattern: rotation in degrees")
+    ap.add_argument("--glitter-intensity", type=float, help="extended material: glitter 0..5")
+    ap.add_argument("--glitter-scale", type=float, help="extended material: glitter scale 0..40")
+    ap.add_argument("--glitter-rainbow-balance", type=float, help="extended material: glitter rainbow balance -1..1")
+    ap.add_argument("--glitter-rainbow-spread", type=float, help="extended material: glitter rainbow spread 0..1")
+    ap.add_argument("--iridescence-strength", type=float, help="extended material: iridescence 0..2")
+    ap.add_argument("--iridescence-scale", type=float, help="extended material: iridescence scale 0..20")
+    ap.add_argument("--iridescence-hue-shift", type=float, help="extended material: iridescence hue shift 0..1")
+    ap.add_argument("--overlay-blend-mode", type=int, choices=[0, 1, 2, 3, 4],
+                    help="extended overlay: 0 translucent, 1 color, 2 multiply, 3 add, 4 layer")
+    ap.add_argument("--overlay-strength", type=float, help="extended overlay: albedo strength 0..1")
+    ap.add_argument("--overlay-brightness", type=float, help="extended overlay: brightness 0..2")
+    ap.add_argument("--overlay-roughness", type=float, help="extended overlay: roughness 0..1")
+    ap.add_argument("--overlay-metalness", type=float, help="extended overlay: metalness 0..1")
+    ap.add_argument("--overlay-material-strength", type=float, help="extended overlay: material strength 0..1")
+    ap.add_argument("--overlay-pearlescent-mask", type=float, help="extended overlay: SFX 0..1")
+    ap.add_argument("--overlay-durability", type=float, help="extended overlay: durability 0..1")
+    ap.add_argument("--overlay-pattern-uvs", action="store_true", help="extended overlay: reuse pattern UVs")
+    ap.add_argument("--overlay-unique-uvs", action="store_true", help="extended overlay: unique overlay UVs")
+    ap.add_argument("--overlay-scale", type=float, help="extended overlay: unique UV scale")
+    ap.add_argument("--overlay-rotation", type=float, help="extended overlay: unique UV rotation")
+    ap.add_argument("--overlay-offset", type=float, nargs=2, default=None, metavar=("X", "Y"),
+                    help="extended overlay: unique UV offset")
     ap.add_argument("--rarity", default="ancient", choices=RARITIES)
     ap.add_argument("--wear-range", type=float, nargs=2, default=(0.0, 1.0), metavar=("MIN", "MAX"))
     ap.add_argument("--id", type=int, help="first paint kit id to try (default 20100)")
@@ -951,6 +1392,39 @@ def main():
     if args.paint_mask and args.finish != "gunsmith":
         sys.exit("--paint-mask is for --finish gunsmith")
     args.paint_mask = load_mask(args.paint_mask, args.size) if args.paint_mask else None
+    args.maps = {}
+    for slot, path in args.map:
+        if slot not in MAP_SLOTS:
+            sys.exit(f"no map slot '{slot}' (slots: {', '.join(MAP_SLOT_ORDER)})")
+        if slot not in EXTENDED_MAP_SLOTS[args.finish]:
+            sys.exit(f"--finish {args.finish} has no '{slot}' map")
+        if not os.path.isfile(path):
+            sys.exit(f"no {slot} map picture: {path}")
+        args.maps[slot] = path
+    args.pattern = {"enabled": True, "scale": args.pattern_scale, "offset": list(args.pattern_offset),
+                    "rotation": args.pattern_rotation} if args.pattern else None
+    args.effects = {"glitter": {}, "iridescence": {}, "overlay": {}}
+    for key, arg in (("intensity", "glitter_intensity"), ("scale", "glitter_scale"),
+                     ("rainbow_balance", "glitter_rainbow_balance"), ("rainbow_spread", "glitter_rainbow_spread")):
+        if getattr(args, arg) is not None:
+            args.effects["glitter"][key] = getattr(args, arg)
+    for key, arg in (("strength", "iridescence_strength"), ("scale", "iridescence_scale"),
+                     ("hue_shift", "iridescence_hue_shift")):
+        if getattr(args, arg) is not None:
+            args.effects["iridescence"][key] = getattr(args, arg)
+    for key, arg in (("blend_mode", "overlay_blend_mode"), ("strength", "overlay_strength"),
+                     ("brightness", "overlay_brightness"), ("roughness", "overlay_roughness"),
+                     ("metalness", "overlay_metalness"), ("material_strength", "overlay_material_strength"),
+                     ("pearlescent_mask", "overlay_pearlescent_mask"), ("durability", "overlay_durability"),
+                     ("scale", "overlay_scale"), ("rotation", "overlay_rotation"),
+                     ("uses_pattern_uvs", "overlay_pattern_uvs"), ("uses_unique_uvs", "overlay_unique_uvs")):
+        value = getattr(args, arg)
+        if value is not None and value is not False:
+            args.effects["overlay"][key] = value
+    if args.overlay_offset is not None:
+        args.effects["overlay"]["offset"] = list(args.overlay_offset)
+    if not any(args.effects[k] for k in args.effects):
+        args.effects = None
 
     used = game.used_paint_ids() | other_mod_ids(args.data, mod.dir)
     used |= {s["id"] for s in mod.skins.values()}  # a skin made again keeps its own id (make_skin)

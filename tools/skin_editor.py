@@ -180,10 +180,24 @@ class Editor:
             weapons.append({"short": short, "title": loc.get(token) or short, "knife": w.knife, "gear": w.gear,
                             "defIndex": w.def_index})
         weapons.sort(key=lambda w: (w["gear"], w["knife"], w["title"].lower()))
-        finishes = {k: {"colors": v["colors"], "roughness": v["roughness"]} for k, v in msm.FINISHES.items()}
+        finishes = {}
+        for k, v in msm.FINISHES.items():
+            finishes[k] = {
+                "colors": v["colors"], "roughness": v["roughness"],
+                "mapSlots": msm.EXTENDED_MAP_SLOTS[k],
+                "baselineMapSlots": msm.BASELINE_MAP_SLOTS[k],
+                "extendedMapSlots": msm.EXTENDED_MAP_SLOTS[k],
+                "extended": True, "pattern": True,
+                "overlayUniqueUvs": k in ("custom", "gunsmith"),
+            }
+        map_slots = {slot: {"kind": msm.MAP_SLOTS[slot]["kind"],
+                            "extended": bool(msm.MAP_SLOTS[slot].get("extended"))}
+                     for slot in msm.MAP_SLOT_ORDER}
         # the game's own rarity names for stickers (Base Grade, High Grade...), in the page's language
         rarity_names = {r: loc.get(f"rarity_{r}") or r for r in mst.RARITIES}
         return {"weapons": weapons, "skins": self.skins(), "modDir": self.mod().dir, "finishes": finishes,
+                "mapSlots": map_slots, "mapSlotOrder": msm.MAP_SLOT_ORDER,
+                "defaultPattern": msm.DEFAULT_PATTERN, "defaultEffects": msm.DEFAULT_EFFECTS,
                 "rarities": msm.RARITIES, "stickerRarities": mst.RARITIES, "rarityNames": rarity_names,
                 "stickerFinishes": {name: spec["rarity"] for name, spec in mst.FINISHES.items()},
                 "cs2Running": cs2_running()}
@@ -290,12 +304,20 @@ class Editor:
         for kit, s in sorted(mod.skins.items(), key=lambda kv: kv[1]["id"]):
             finish = s.get("finish", "custom")
             spec = msm.FINISHES[finish]
+            maps_meta = s.get("maps") or {}
+            if isinstance(maps_meta, list):
+                maps_meta = {slot: {} for slot in maps_meta}
+            maps = [slot for slot in msm.MAP_SLOT_ORDER
+                    if slot in maps_meta or os.path.exists(self.map_path(mod, kit, slot))]
             out.append({"kit": kit, "id": s["id"], "weapon": s["weapon"].removeprefix("weapon_"), "name": s["name"],
                         "description": s.get("description", ""), "rarity": s["rarity"], "mode": s.get("mode", ""),
                         "durability": s.get("durability", 1.0), "wear": [s["wear_min"], s["wear_max"]],
                         "prefix": s.get("prefix", kit.rsplit("_" + s["weapon"].removeprefix("weapon_"), 1)[0]),
                         "finish": finish, "colors": s.get("colors") or spec["colors"],
                         "roughness": s.get("roughness", spec["roughness"]), "pearlescence": s.get("pearlescence", 0.0),
+                        "maps": maps, "pattern": msm.normalize_pattern(s.get("pattern")),
+                        "effects": msm.normalize_effects(s.get("effects")), "extended": bool(s.get("extended", False)),
+                        "template": s.get("template", ""),
                         "paintMask": os.path.exists(self.paint_path(mod, kit))})
         return out
 
@@ -303,12 +325,54 @@ class Editor:
     def paint_path(mod, kit):
         return os.path.join(mod.dir, "sources", kit + "_paint.png")
 
+    @staticmethod
+    def map_path(mod, kit, slot):
+        return os.path.join(mod.dir, "sources", f"{kit}_{slot}.png")
+
     def skin_paint(self, kit):
         """The gunsmith paint mask an editor build kept (white = paint, black = bare metal)."""
         path = self.paint_path(self.mod(), kit)
         if not os.path.exists(path):
             raise KeyError(f"no paint mask for '{kit}'")
         return open(path, "rb").read()
+
+    def skin_map(self, kit, slot):
+        """An extra map picture an editor build kept (or the source recorded by a CLI build)."""
+        if slot not in msm.MAP_SLOTS:
+            raise KeyError(f"no map slot '{slot}'")
+        mod = self.mod()
+        s = mod.skins.get(kit)
+        if not s:
+            raise KeyError(f"no skin '{kit}'")
+        own = self.map_path(mod, kit, slot)
+        meta = (s.get("maps") or {}).get(slot) if isinstance(s.get("maps"), dict) else None
+        candidates = [own]
+        if isinstance(meta, dict):
+            candidates.append(meta.get("image", ""))
+            # fall back to decoding the built texture when the original picture is gone
+            if meta.get("texture"):
+                built = os.path.join(mod.files, *(meta["texture"] + "_c").split("/"))
+                if os.path.isfile(built):
+                    try:
+                        tex = s2.Texture(open(built, "rb").read())
+                        raw, w, h = tex.mip(0)
+                        if tex.format == s2.FMT_ATI2N:
+                            xy = s2.decode_bc5(raw, w, h)
+                            rgba = np.dstack([xy, np.zeros((h, w, 1), np.uint8), np.full((h, w, 1), 255, np.uint8)])
+                        elif tex.format == s2.FMT_ATI1N:
+                            gray = s2.decode_bc4(raw, w, h)
+                            rgba = np.dstack([gray, gray, gray, np.full((h, w), 255, np.uint8)])
+                        else:
+                            rgba = s2.decode_dxt(raw, w, h, tex.format == s2.FMT_DXT5)
+                        return png_bytes(rgba)
+                    except Exception:
+                        pass
+        for path in candidates:
+            if path and os.path.isfile(path):
+                buf = io.BytesIO()
+                Image.open(path).convert("RGBA").save(buf, "PNG")
+                return buf.getvalue()
+        raise KeyError(f"no {slot} map picture for '{kit}'")
 
     def skin_texture(self, kit):
         """The picture a skin was made from (editor builds keep it), else its texture decoded."""
@@ -324,6 +388,19 @@ class Editor:
         rgba = s2.decode_dxt(raw, w, h, tex.format == s2.FMT_DXT5)
         rgba[..., 3] = 255
         return png_bytes(rgba)
+
+    @staticmethod
+    def _picture_bytes(value):
+        if isinstance(value, dict):
+            value = value.get("png") or value.get("image") or ""
+        if not isinstance(value, str):
+            raise ValueError("bad picture")
+        if value.startswith("data:"):
+            value = value.split(",", 1)[1] if "," in value else ""
+        try:
+            return base64.b64decode(value, validate=False)
+        except Exception as e:
+            raise ValueError(f"bad picture: {e}")
 
     def build(self, body):
         weapon = self.weapon(body["weapon"])
@@ -351,9 +428,30 @@ class Editor:
         roughness = min(1.0, max(0.0, float(body["roughness"]))) if body.get("roughness") is not None else None
         pearl = min(6.0, max(-6.0, float(body["pearlescence"]))) if body.get("pearlescence") is not None else None
         paint = None
+        paint_img = None
         if finish == "gunsmith" and body.get("paint"):
             paint_img = Image.open(io.BytesIO(base64.b64decode(body["paint"]))).convert("L")
             paint = np.asarray(paint_img, np.float32) / 255
+        map_images = {}
+        for slot, value in (body.get("maps") or {}).items():
+            if slot not in msm.MAP_SLOTS:
+                raise ValueError(f"unknown map slot '{slot}'")
+            if slot not in msm.EXTENDED_MAP_SLOTS[finish]:
+                raise ValueError(f"the {finish} finish has no '{slot}' map")
+            if not value:
+                continue
+            img = Image.open(io.BytesIO(self._picture_bytes(value)))
+            img.load()
+            kind = msm.MAP_SLOTS[slot]["kind"]
+            map_images[slot] = img.convert("L" if kind == "gray" else "RGBA")
+        raw_effects = body.get("effects")
+        raw_pattern = body.get("pattern")
+        if raw_effects is not None and not isinstance(raw_effects, dict):
+            raise ValueError("bad effects")
+        if raw_pattern is not None and not isinstance(raw_pattern, (dict, bool)):
+            raise ValueError("bad pattern")
+        pattern = msm.normalize_pattern(raw_pattern)
+        effects = msm.normalize_effects(raw_effects)
 
         log = []
         with self.lock:
@@ -367,10 +465,19 @@ class Editor:
                 paint_img.save(self.paint_path(mod, kit))
             elif os.path.exists(self.paint_path(mod, kit)):
                 os.remove(self.paint_path(mod, kit))
+            map_paths = {}
+            for slot in msm.MAP_SLOT_ORDER:
+                map_source = self.map_path(mod, kit, slot)
+                if slot in map_images:
+                    map_images[slot].save(map_source)
+                    map_paths[slot] = map_source
+                elif os.path.exists(map_source):
+                    os.remove(map_source)
             args = types.SimpleNamespace(kit=prefix, size=size, mode="uv", durability=durability, name=name,
                                          description=body.get("description", ""), rarity=rarity,
                                          wear_range=tuple(wear), id=None, image=source, finish=finish,
-                                         colors=colors, roughness=roughness, pearlescence=pearl, paint_mask=paint)
+                                         colors=colors, roughness=roughness, pearlescence=pearl, paint_mask=paint,
+                                         maps=map_paths, pattern=pattern, effects=effects)
             used = self.game.used_paint_ids() | msm.other_mod_ids(self.data, mod.dir)
             used |= {s["id"] for k, s in mod.skins.items() if k != kit}
             kit, paint_id = msm.make_skin(self.game, mod, weapon, picture, args, used, log.append)
@@ -420,7 +527,9 @@ class Editor:
             if kit not in mod.skins:
                 raise KeyError(f"no skin '{kit}'")
             mod.remove_files(kit)
-            for source in (os.path.join(mod.dir, "sources", kit + ".png"), self.paint_path(mod, kit)):
+            sources = [os.path.join(mod.dir, "sources", kit + ".png"), self.paint_path(mod, kit)]
+            sources += [self.map_path(mod, kit, slot) for slot in msm.MAP_SLOT_ORDER]
+            for source in sources:
                 if os.path.exists(source):
                     os.remove(source)
             del mod.skins[kit]
@@ -478,6 +587,8 @@ def serve(editor, port, open_browser):
                     self.send(200, editor.skin_texture(parts[2]), "image/png")
                 elif parts[:2] == ["api", "skin"] and len(parts) == 4 and parts[3] == "paint":
                     self.send(200, editor.skin_paint(parts[2]), "image/png")
+                elif parts[:2] == ["api", "skin"] and len(parts) == 4 and parts[3] in msm.MAP_SLOTS:
+                    self.send(200, editor.skin_map(parts[2], parts[3]), "image/png")
                 elif url.path == "/api/stickers":
                     self.send_json({"stickers": editor.stickers()})
                 elif parts[:2] == ["api", "sticker"] and len(parts) == 4 and parts[3] in ("image", "mask", "icon"):
