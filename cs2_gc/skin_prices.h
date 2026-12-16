@@ -1,6 +1,6 @@
 #pragma once
 
-// market prices of skins for the upgrader, which compares what goes in with what comes out by
+// market prices of items for the upgrader, which compares what goes in with what comes out by
 // price. The list is market.csgo.com's (no key needed), cached in the data dir and fetched again
 // when it gets old
 namespace SkinPrices

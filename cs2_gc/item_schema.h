@@ -29,6 +29,9 @@ public:
     ItemDefIndex m_defIndex;
     std::string m_name;
     std::string m_itemNameToken; // item_name, e.g. #SFUI_WPNHUD_AK47
+    std::string m_itemClass;
+    bool m_baseItem{};
+    bool m_cannotTrade{};
     std::string m_imageInventory;
     Rarity m_rarity;
     Quality m_quality;
@@ -61,6 +64,7 @@ public:
 
     uint32_t m_defIndex;
     Rarity m_rarity;
+    std::string m_nameToken;
 };
 
 class MusicDefinitionInfo
@@ -69,6 +73,7 @@ public:
     MusicDefinitionInfo(const KeyValue &key);
 
     uint32_t m_defIndex;
+    std::string m_nameToken;
 };
 
 enum LootListItemType
@@ -193,6 +198,15 @@ public:
     std::string_view ItemNameToken(ItemDefIndex defIndex) const;
     std::string_view PaintKitNameToken(uint32_t paintKit) const;
     const LootListItem *FindPaintedLootListItem(ItemDefIndex defIndex, uint32_t paintKit) const;
+    // Non-painted economy items. A candidate still needs a real market price: default music,
+    // achievement rewards and other unmarketable kits won't have one.
+    struct UnpaintedItem
+    {
+        LootListItem item;
+        std::string_view nameToken;
+    };
+    std::vector<UnpaintedItem> UnpaintedItems() const;
+    std::optional<LootListItem> FindUnpaintedItem(ItemDefIndex defIndex, uint32_t kit) const;
     std::optional<ItemDefIndex> ItemDefIndexByName(std::string_view name) const;
     std::string_view ItemDefName(ItemDefIndex defIndex) const;
     Rarity KeychainRarity(uint32_t keychainId) const;

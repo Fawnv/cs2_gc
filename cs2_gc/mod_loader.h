@@ -108,7 +108,7 @@ bool PatchResourceText(std::string &file, std::string_view anchor, std::string_v
 // adds the fixed scripts to the files going into the vpk, returns how many applied
 size_t ApplyPanoramaFixes(const std::string &gameVpk, std::vector<::VpkFile> &out);
 
-// the upgrader (part of the Panorama fixes): the skins the window knows, in its order, with their
+// the upgrader (part of the Panorama fixes): the items the window knows, in its order, with their
 // prices; the window sends the target as index * 16 + wear * 2 + StatTrak, plus 1, the gc looks it
 // up here. Filled by the build from the game's item schema and the market's prices
 struct UpgradeTarget
@@ -121,6 +121,9 @@ struct UpgradeTarget
     std::array<uint64_t, 5> price{};
     std::array<uint64_t, 5> statTrak{};
     std::array<uint64_t, 5> souvenir{};
+    // 0 skin, 1 container, 2 music, 3 sticker, 4 patch, 5 graffiti, 6 charm, 7 agent, 8 other.
+    uint32_t kind{};
+    uint32_t tint{}; // graffiti color; non-skins use only price[0] / statTrak[0], without wear
 };
 std::span<const UpgradeTarget> UpgraderCatalog();
 // with the price list of config "upgrader_prices" (downloaded when it's old)
@@ -130,7 +133,7 @@ size_t BuildUpgraderCatalog(const SkinPrices::PriceList *prices);
 // "RUB" and when the market made the list, or empty and 0 when the prices come from the rarity
 const std::string &UpgraderCurrency();
 int64_t UpgraderPriceTime();
-// what an item in the inventory is worth, 0 if it's no catalog skin or not on sale in its wear
+// what an item in the inventory is worth, 0 if it's not in the catalog or has no price
 uint64_t UpgraderItemPrice(const Item &item);
 
 // the vpk Build wrote this run, empty otherwise. The gc's item schema reads items_game.txt from it

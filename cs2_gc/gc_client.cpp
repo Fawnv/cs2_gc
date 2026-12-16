@@ -937,6 +937,221 @@ void ClientGC::AckXpShopTracks(GCMessageRead &messageRead)
     SendInventoryChangeMessages(messages);
 }
 
+// price_sheet.txt is a 2022 dump: the music kits added since then have coupon definitions in
+// items_game.txt, but no store entries, so the game never shows them. Keep the user's own prices by
+// cloning an existing music kit's price block for each missing coupon.
+static std::string ReadTextFile(const std::string &path)
+{
+    std::string text;
+    FILE *file = Platform::OpenFile(path, "rb");
+    if (!file)
+    {
+        return text;
+    }
+    char buffer[65536];
+    size_t read;
+    while ((read = fread(buffer, 1, sizeof(buffer), file)) > 0)
+    {
+        text.append(buffer, read);
+    }
+    fclose(file);
+    return text;
+}
+
+// the offset of the '}' closing the first block that starts at openBrace (quotes and // skipped)
+static size_t BlockEnd(std::string_view text, size_t openBrace)
+{
+    int depth = 0;
+    bool quoted = false, escaped = false;
+    for (size_t i = openBrace; i < text.size(); i++)
+    {
+        char c = text[i];
+        if (quoted)
+        {
+            if (escaped)
+            {
+                escaped = false;
+            }
+            else if (c == '\\')
+            {
+                escaped = true;
+            }
+            else if (c == '"')
+            {
+                quoted = false;
+            }
+            continue;
+        }
+        if (c == '"')
+        {
+            quoted = true;
+        }
+        else if (c == '/' && i + 1 < text.size() && text[i + 1] == '/')
+        {
+            size_t end = text.find('\n', i);
+            i = end == std::string_view::npos ? text.size() : end;
+        }
+        else if (c == '{')
+        {
+            depth++;
+        }
+        else if (c == '}' && --depth == 0)
+        {
+            return i;
+        }
+    }
+    return std::string_view::npos;
+}
+
+static size_t NamedBlockEnd(std::string_view text, std::string_view name)
+{
+    std::string key = std::format("\"{}\"", name);
+    size_t at = text.find(key);
+    if (at == std::string_view::npos)
+    {
+        return std::string_view::npos;
+    }
+    size_t brace = text.find('{', at + key.size());
+    return brace == std::string_view::npos ? std::string_view::npos : BlockEnd(text, brace);
+}
+
+static const KeyValue *PriceTemplate(const KeyValue *entries, std::string_view name, bool statTrak)
+{
+    if (const KeyValue *entry = entries->GetSubkey(name); entry && entry->GetSubkey("prices"))
+    {
+        return entry;
+    }
+    for (const KeyValue &entry : entries->Subkeys())
+    {
+        if (entry.Name().starts_with("coupon - ") && entry.GetSubkey("prices")
+            && (std::string_view{ entry.Name() }.find("_stattrak") != std::string_view::npos) == statTrak)
+        {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+static std::string PriceBlock(const KeyValue *entry)
+{
+    std::string text;
+    for (const KeyValue &price : entry->GetSubkey("prices")->Subkeys())
+    {
+        if (!price.String().empty())
+        {
+            text += std::format("\t\t\t\t\"{}\"\t\t\"{}\"\n", price.Name(), price.String());
+        }
+    }
+    return text;
+}
+
+std::string PriceSheetWithMusicKits(std::string_view text, const KeyValueRead &read)
+{
+    const KeyValue *entries = read.Root().GetSubkey("store") ? read.Root().GetSubkey("store")->GetSubkey("entries") : nullptr;
+    if (!entries)
+    {
+        return std::string{ text };
+    }
+
+    const KeyValue *plain = PriceTemplate(entries, "coupon - kitheory_01", false);
+    const KeyValue *statTrak = PriceTemplate(entries, "coupon - kitheory_01_stattrak", true);
+    if (!plain || !statTrak)
+    {
+        return std::string{ text };
+    }
+
+    // music definitions 78-112 (the last eight came with the Cobblestone update) and the newer
+    // music kit capsules; the 2022 price sheet never learned about any of them. The first number
+    // is the coupon's def index: without it in store_banner_layout the game won't list the item,
+    // even when its price is in the sheet.
+    struct Kit
+    {
+        std::string_view name;
+        uint32_t plain, statTrak;
+    };
+    constexpr Kit kits[] = {
+        { "alleycvt_01", 7045, 7046 }, { "alrt_01", 7029, 7030 }, { "altare_01", 7033, 7034 }, { "arcando_01", 7047, 7048 },
+        { "borne_01", 7031, 7032 }, { "denzelcurry_01", 20194, 20195 }, { "djdiesel_01", 7049, 7050 }, { "fool_01", 7051, 7052 },
+        { "noisestorm_01", 7053, 7054 }, { "pegboardnerds_01", 7055, 7056 }, { "perfectworld_01", 20191, 20192 },
+        { "perfectworld_02", 20206, 20207 }, { "pirapus_01", 7035, 7036 }, { "repiet_01", 7038, 7037 },
+        { "shockone_01", 7040, 7039 }, { "starjunk95_01", 7043, 7044 }, { "tristam_braken_01", 7057, 7058 },
+        { "vicetone_01", 7059, 7060 },
+    };
+    struct Capsule
+    {
+        std::string_view plain, statTrak;
+        uint32_t plainDef, statTrakDef;
+    };
+    constexpr Capsule capsules[] = {
+        { "deluge_musickit_capsule", "deluge_stattrak_musickit_capsule", 7020, 7022 },
+        { "initiators_musickit_capsule", "initiators_stattrak_musickit_capsule", 20189, 20190 },
+        { "nightmode_musickit_capsule", "nightmode_stattrak_musickit_capsule", 20198, 20199 },
+        { "masterminds2_musickit_capsule", "masterminds2_stattrak_musickit_capsule", 20204, 20205 },
+    };
+
+    const KeyValue *store = read.Root().GetSubkey("store");
+    const KeyValue *banner = store ? store->GetSubkey("store_banner_layout") : nullptr;
+    std::string additions, banners;
+    int added = 0;
+    auto addBanner = [&](uint32_t defIndex) {
+        if (banner && defIndex && !banner->GetSubkey(std::to_string(defIndex)))
+        {
+            banners += std::format("\t\t\"{}\"\n\t\t{{\n\t\t\t\"custom_format\"\t\t\"coupon\"\n"
+                                   "\t\t\t\"w\"\t\t\"0.002545\"\n\t\t}}\n", defIndex);
+        }
+    };
+    auto add = [&](std::string_view name, const KeyValue *templateEntry, uint32_t defIndex) {
+        // the banner is what makes the game list the item; it may be missing even when the price
+        // entry is already in the sheet, so check it independently
+        addBanner(defIndex);
+        std::string full = std::format("coupon - {}", name);
+        if (entries->GetSubkey(full))
+        {
+            return;
+        }
+        added++;
+        additions += std::format("\t\t\"{}\"\n\t\t{{\n\t\t\t\"item_link\"\t\t\"{}\"\n"
+                                 "\t\t\t\"category_tags\"\t\t\"Misc\"\n\t\t\t\"prices\"\n\t\t\t{{\n{}\t\t\t}}\n\t\t}}\n",
+            full, full, PriceBlock(templateEntry));
+    };
+    for (const Kit &kit : kits)
+    {
+        add(kit.name, plain, kit.plain);
+        add(std::format("{}_stattrak", kit.name), statTrak, kit.statTrak);
+    }
+    for (const Capsule &capsule : capsules)
+    {
+        add(capsule.plain, plain, capsule.plainDef);
+        add(capsule.statTrak, statTrak, capsule.statTrakDef);
+    }
+    if (additions.empty() && banners.empty())
+    {
+        return std::string{ text };
+    }
+
+    // insert before the closing braces of the two blocks; do the banner first, its insertion
+    // moves the position of the entries block
+    std::string merged{ text };
+    auto insertBefore = [&](std::string_view name, const std::string &addition) {
+        size_t at = NamedBlockEnd(merged, name);
+        if (at == std::string_view::npos || addition.empty())
+        {
+            return false;
+        }
+        std::string result;
+        result.reserve(merged.size() + addition.size());
+        result.append(merged, 0, at);
+        result += addition;
+        result.append(merged, at, std::string_view::npos);
+        merged = std::move(result);
+        return true;
+    };
+    insertBefore("store_banner_layout", banners);
+    insertBefore("entries", additions);
+    Platform::Print("Store: added {} missing music kit coupons and their banners from the game's item schema\n", added);
+    return merged;
+}
+
 void ClientGC::StoreGetUserData(GCMessageRead &messageRead)
 {
     CMsgStoreGetUserData message;
@@ -953,9 +1168,14 @@ void ClientGC::StoreGetUserData(GCMessageRead &messageRead)
         return;
     }
 
+    std::string priceSheetText = ReadTextFile(priceSheetPath);
+    std::string mergedText = PriceSheetWithMusicKits(priceSheetText, priceSheetRead);
+    KeyValueRead priceSheet;
+    priceSheet.MergeToFromBuffer("price_sheet", mergedText.data(), mergedText.size());
+
     std::string binaryString;
     binaryString.reserve(1 << 17);
-    priceSheetRead.Root().BinaryWriteToString(binaryString);
+    priceSheet.Root().BinaryWriteToString(binaryString);
 
     // fuck you idiot
     CMsgStoreGetUserDataResponse response;
@@ -1457,7 +1677,8 @@ void ClientGC::ModifyItemAttribute(GCMessageRead &messageRead)
         m_upgradeDeposits.clear();
         m_upgradeTarget = 0;
 
-        // the window's target: catalog index * 16 + wear * 2 + StatTrak, plus 1
+        // the window's target (upgrader 2): catalog index * 16 + wear * 2 + StatTrak, plus 1.
+        // The catalog's own kind/tint fields tell the GC which item to make.
         std::span<const ModLoader::UpgradeTarget> catalog = ModLoader::UpgraderCatalog();
         size_t index = target ? (target - 1) / 16 : 0;
         int wear = target ? static_cast<int>(((target - 1) % 16) / 2) : 0;
@@ -1472,7 +1693,7 @@ void ClientGC::ModifyItemAttribute(GCMessageRead &messageRead)
 
         const ModLoader::UpgradeTarget &chosen = catalog[index];
         Inventory::UpgradeOffer offer{ ToEnum<ItemDefIndex>(chosen.defIndex), chosen.paintKit, wear, statTrak,
-            statTrak ? chosen.statTrak[wear] : chosen.price[wear] };
+            statTrak ? chosen.statTrak[wear] : chosen.price[wear], chosen.tint };
         Inventory::UpgradeResult result;
         InventoryChangeMessages messages = m_inventory.Upgrade(deposits, offer, &ModLoader::UpgraderItemPrice, result);
         if (!result.done)

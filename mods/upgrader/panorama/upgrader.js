@@ -1,8 +1,8 @@
 var CsgcUpgrader = (function () {
-    // per skin: def, paint kit, tier (the color), then its prices per wear (Factory New .. Battle-Scarred)
+    // per item: def, kit, tier (the color), kind, graffiti tint, then prices per wear
     // in hundredths of the currency: 5 plain, 5 StatTrak, 5 souvenir; 0 = not on sale
     const CATALOG = [@csforge:upgrader_catalog@];
-    const STRIDE = 18;
+    const STRIDE = 20;
     const CURRENCY = '@csforge:upgrader_currency@'; // empty: no price list, the prices are 10^tier (1:10 per rarity step)
     const PRICE_TIME = @csforge:upgrader_price_time@;
     const COUNT = CATALOG.length / STRIDE;
@@ -15,9 +15,10 @@ var CsgcUpgrader = (function () {
     const SPIN_TURNS = 8;
     const REVEAL_DELAY = 0.8; // the game's new item popup, this long after the needle stops
     const REST = 180; // the needle waits at the bottom, in the middle of the win arc
-    const byKey = {}; // def * 65536 + paint kit -> catalog index
+    const KINDS = ['skins', 'containers', 'music', 'stickers', 'patches', 'graffiti', 'charms', 'agents', 'other'];
+    const byKey = {}; // def:kit:tint -> catalog index
     for (let i = 0; i < COUNT; i++)
-        byKey[CATALOG[i * STRIDE] * 65536 + CATALOG[i * STRIDE + 1]] = i;
+        byKey[CATALOG[i * STRIDE] + ':' + CATALOG[i * STRIDE + 1] + ':' + CATALOG[i * STRIDE + 4]] = i;
     const names = {};
     let prices = {}; // item id -> what it's worth, until the next inventory update
     let categories = null;
@@ -48,7 +49,7 @@ var CsgcUpgrader = (function () {
     }
     // kind: 0 plain, 1 StatTrak, 2 souvenir
     function Price(index, wear, kind) {
-        return CATALOG[index * STRIDE + 3 + kind * 5 + wear] || 0;
+        return CATALOG[index * STRIDE + 5 + kind * 5 + wear] || 0;
     }
     function TierOf(id) {
         const slot = InventoryAPI.GetDefaultSlot(id);
@@ -56,27 +57,37 @@ var CsgcUpgrader = (function () {
             return 7;
         return Number(InventoryAPI.GetItemRarity(id)) || 0;
     }
-    function Kind(def) {
+    function Kind(index) {
+        const kind = CATALOG[index * STRIDE + 3];
+        if (kind)
+            return KINDS[kind];
+        const def = CATALOG[index * STRIDE];
         return def >= 4700 ? 'gloves' : def >= 500 ? 'knives' : 'guns';
     }
     function Faux(index) {
         return InventoryAPI.GetFauxItemIDFromDefAndPaintIndex(CATALOG[index * STRIDE], CATALOG[index * STRIDE + 1]);
     }
     function Name(index) {
-        if (!(index in names))
-            names[index] = InventoryAPI.GetItemName(Faux(index));
+        if (!(index in names)) {
+            const tint = CATALOG[index * STRIDE + 4];
+            names[index] = InventoryAPI.GetItemName(Faux(index)) + (tint ? ' (' + T('Attrib_SprayTintValue_' + tint, '' + tint) + ')' : '');
+        }
         return names[index];
     }
     // an inventory item's catalog skin: by its paint kit, or by the name when that can't be read
     // (the item's name has the finish's in it, with StatTrak or Souvenir in front)
     function IndexOf(id) {
         const def = Number(InventoryAPI.GetItemDefinitionIndex(id));
-        const index = byKey[def * 65536 + Number(InventoryAPI.GetItemAttributeValue(id, 'set item texture prefab'))];
+        const attribute = def === 1314 ? 'music id' : def === 1355 ? 'keychain slot 0 id'
+            : [1209, 4609, 1348].indexOf(def) >= 0 ? 'sticker slot 0 id' : 'set item texture prefab';
+        const kit = Number(InventoryAPI.GetItemAttributeValue(id, attribute)) || 0;
+        const tint = def === 1348 ? Number(InventoryAPI.GetItemAttributeValue(id, 'spray tint id')) || 0 : 0;
+        const index = byKey[def + ':' + kit + ':' + tint];
         if (index !== undefined)
             return index;
         const name = InventoryAPI.GetItemName(id) || '';
         for (let i = 0; i < COUNT; i++) {
-            if (CATALOG[i * STRIDE] === def && name.indexOf(Name(i)) >= 0)
+            if (!CATALOG[i * STRIDE + 3] && CATALOG[i * STRIDE] === def && name.indexOf(Name(i)) >= 0)
                 return i;
         }
         return -1;
@@ -88,26 +99,29 @@ var CsgcUpgrader = (function () {
         let price = 0;
         const index = IndexOf(id);
         if (index >= 0) {
-            let wear = Number(InventoryAPI.GetWear(id));
+            let wear = CATALOG[index * STRIDE + 3] ? 0 : Number(InventoryAPI.GetWear(id));
             if (!(wear >= 0 && wear <= 4))
                 wear = 0;
             const statTrak = InventoryAPI.GetItemAttributeValue(id, 'kill eater') !== undefined;
-            const souvenir = Number(InventoryAPI.GetItemQuality(id)) === 12;
+            const souvenir = !CATALOG[index * STRIDE + 3] && Number(InventoryAPI.GetItemQuality(id)) === 12;
             price = Price(index, wear, statTrak ? 1 : souvenir ? 2 : 0);
         }
         prices[id] = price;
         return price;
     }
-    // the guns, knives and gloves in the inventory, the way the game's own search lists them: the
+    // Every inventory category, the way the game's own search lists them: the
     // filter wants a loadout category first, flags alone give nothing. Also how a burnt deposit is
     // noticed (IsValidItemID only looks at the id's form)
     function InventoryItems() {
         if (!categories) {
-            categories = ['secondary', 'smg', 'rifle', 'heavy', 'melee', 'clothing_hands'];
+            categories = ['secondary', 'smg', 'rifle', 'heavy', 'melee', 'clothing_hands', 'musickit', 'customplayer',
+                'weapon_case', 'sticker_capsule', 'tool', 'sticker', 'patch', 'keychain', 'spray0', 'flair0'];
             try {
                 InventoryAPI.GetCategories().split(',').forEach((category) => {
+                    if (category && categories.indexOf(category) < 0)
+                        categories.push(category);
                     InventoryAPI.GetSubCategories(category).split(',').forEach((sub) => {
-                        if (sub && categories.indexOf(sub) < 0 && /melee|knife|glove|hand|clothing/.test(sub))
+                        if (sub && categories.indexOf(sub) < 0)
                             categories.push(sub);
                     });
                 });
@@ -136,8 +150,13 @@ var CsgcUpgrader = (function () {
     function Reject(id) {
         if (!id || !InventoryAPI.IsValidItemID(id) || InventoryAPI.IsFauxItemID(id) || InventoryAPI.IsRental(id))
             return 'id';
-        const slot = InventoryAPI.GetDefaultSlot(id);
-        if (!slot || ['c4', 'flair0', 'musickit', 'spray0', 'customplayer', 'pet'].indexOf(slot) >= 0)
+        if (Number(InventoryAPI.GetItemQuality(id)) === 14 || Number(InventoryAPI.GetItemAttributeValue(id, 'cannot trade')) > 0 ||
+            Number(InventoryAPI.GetItemAttributeValue(id, 'expiration date')) > 0 ||
+            Number(InventoryAPI.GetItemAttributeValue(id, 'casket item id low')) > 0 ||
+            Number(InventoryAPI.GetItemAttributeValue(id, 'casket item id high')) > 0 ||
+            Number(InventoryAPI.GetItemAttributeValue(id, 'free reward status')) > 0 ||
+            Number(InventoryAPI.GetItemAttributeValue(id, 'keychain slot 0 sticker')) > 0 ||
+            Number(InventoryAPI.GetItemAttributeValue(id, 'keychain slot 0 highlight')) > 0)
             return 'slot';
         // stock guns (with a charm, stickers or a name they're real items too) are normal quality
         if (Number(InventoryAPI.GetItemQuality(id)) === 0)
@@ -169,15 +188,23 @@ var CsgcUpgrader = (function () {
     }
     function TargetLine(target, bet) {
         const price = TargetPrice(target);
-        return WEARS[target.wear] + (target.st ? ' ST' : '') + (CURRENCY ? ' · ' + Money(price) : '') +
-            (bet > 0 && price > bet ? ' · ' + Percent(bet / price) : '');
+        const parts = [];
+        if (!CATALOG[target.index * STRIDE + 3])
+            parts.push(WEARS[target.wear]);
+        if (target.st)
+            parts.push('ST');
+        if (CURRENCY)
+            parts.push(Money(price));
+        if (bet > 0 && price > bet)
+            parts.push(Percent(bet / price));
+        return parts.join(' · ');
     }
     function RuleText() {
         if (!CURRENCY)
-            return T('csgc_upgrade_rule', '1:10 per rarity step, the chances of several skins add up. The skins burn if it fails.');
+            return T('csgc_upgrade_rule', '1:10 per rarity step for skins without a price list. Other items need market prices. The bet burns if it fails.');
         const date = new Date(PRICE_TIME * 1000);
         const two = (n) => (n < 10 ? '0' : '') + n;
-        return T('csgc_upgrade_rule_prices', 'Chance = what the bet is worth / the target\'s price, the target has to cost more. The skins burn if it fails. Prices:') +
+        return T('csgc_upgrade_rule_prices', 'Chance = what the bet is worth / the target\'s price, the target has to cost more. The items burn if it fails. Prices:') +
             ' market.csgo.com, ' + two(date.getDate()) + '.' + two(date.getMonth() + 1) + ' ' + two(date.getHours()) + ':' + two(date.getMinutes());
     }
     function Style(target, style) {
@@ -334,7 +361,7 @@ var CsgcUpgrader = (function () {
     function RenderLeft() {
         ui.left.RemoveAndDeleteChildren();
         const bet = BetValue();
-        Text(ui.left, T('csgc_upgrade_deposit', 'Your skins') + ' (' + state.deposits.length + '/' + MAX_DEPOSITS + ')' +
+        Text(ui.left, T('csgc_upgrade_deposit', 'Your items') + ' (' + state.deposits.length + '/' + MAX_DEPOSITS + ')' +
             (CURRENCY && bet ? ': ' + Money(bet) : ''), { fontSize: '20px' });
         const grid = Box(ui.left, 'right-wrap', { width: '100%', height: 'fill-parent-flow(1.0)', overflow: 'squish scroll' });
         state.deposits.forEach((id) => {
@@ -347,7 +374,7 @@ var CsgcUpgrader = (function () {
             }, false, Money(ItemPrice(id)));
         });
         if (state.deposits.length < MAX_DEPOSITS && !state.busy) {
-            Btn(ui.left, state.picking ? T('csgc_upgrade_back', 'Back to the targets') : '+ ' + T('csgc_upgrade_add', 'Add a skin'), () => {
+            Btn(ui.left, state.picking ? T('csgc_upgrade_back', 'Back to the targets') : '+ ' + T('csgc_upgrade_add', 'Add an item'), () => {
                 state.picking = !state.picking;
                 state.page = 0;
                 Render();
@@ -367,7 +394,7 @@ var CsgcUpgrader = (function () {
                 Text(ui.middle, T('csgc_upgrade_won', 'You got it!'), { fontSize: '26px', color: '#7fe07f', horizontalAlign: 'center' });
             }
             else {
-                Text(ui.middle, T('csgc_upgrade_lost', 'No luck, the skins are gone'), { fontSize: '22px', color: '#e07f7f', horizontalAlign: 'center' });
+                Text(ui.middle, T('csgc_upgrade_lost', 'No luck, the items are gone'), { fontSize: '22px', color: '#e07f7f', horizontalAlign: 'center' });
             }
         }
         else if (state.target) {
@@ -377,7 +404,7 @@ var CsgcUpgrader = (function () {
                 Text(ui.middle, T('csgc_upgrade_too_cheap', 'The target has to cost more than the bet'), { fontSize: '15px', color: '#e07f7f', horizontalAlign: 'center' });
         }
         else {
-            Text(ui.middle, T('csgc_upgrade_pick_target', 'Pick the skin you want on the right'), { fontSize: '15px', color: '#ffffff88', horizontalAlign: 'center' });
+            Text(ui.middle, T('csgc_upgrade_pick_target', 'Pick the item you want on the right'), { fontSize: '15px', color: '#ffffff88', horizontalAlign: 'center' });
         }
         if (CURRENCY && !state.result && (bet || state.target))
             Text(ui.middle, (Money(bet) || '0') + '  →  ' + (Money(TargetPrice()) || '?'), { fontSize: '18px', color: '#e8c060', horizontalAlign: 'center', margin: '4px 0px 0px 0px' });
@@ -386,7 +413,7 @@ var CsgcUpgrader = (function () {
         go.enabled = chance > 0 && !state.busy;
     }
     function RenderPick(filters, items) {
-        Text(filters, T('csgc_upgrade_your_items', 'Your skins'), { fontSize: '18px', margin: '4px' });
+        Text(filters, T('csgc_upgrade_your_items', 'Your items'), { fontSize: '18px', margin: '4px' });
         const all = InventoryItems();
         const skipped = { id: 0, slot: 0, stock: 0, price: 0, deposit: 0 };
         all.forEach((id) => {
@@ -413,9 +440,9 @@ var CsgcUpgrader = (function () {
             // per weapon, 'id') are in every category list and don't count
             const words = { stock: T('csgc_upgrade_skip_stock', 'stock'), price: T('csgc_upgrade_skip_price', 'without a market price'),
                 deposit: T('csgc_upgrade_skip_deposit', 'in the bet'), slot: T('csgc_upgrade_skip_other', 'other') };
-            const why = T('csgc_upgrade_guns_owned', 'skins in the inventory') + ': ' + (all.length - skipped.id) +
+            const why = T('csgc_upgrade_guns_owned', 'items in the inventory') + ': ' + (all.length - skipped.id) +
                 Object.keys(words).filter((k) => skipped[k]).map((k) => ', ' + words[k] + ' ' + skipped[k]).join('');
-            Text(filters, T('csgc_upgrade_no_guns', 'No skins with a market price to put in') + ' (' + why + ')', { fontSize: '15px', color: '#ffffff88', margin: '4px' });
+            Text(filters, T('csgc_upgrade_no_guns', 'No items with a market price to put in') + ' (' + why + ')', { fontSize: '15px', color: '#ffffff88', margin: '4px' });
             $.Msg('[csgc upgrader] deposit list empty: ' + all.length + ' listed, ' + JSON.stringify(skipped) + '\n');
         }
     }
@@ -430,11 +457,16 @@ var CsgcUpgrader = (function () {
             Btn(filters, '', () => { state.tier = state.tier === tier ? 0 : tier; state.page = 0; Render(); },
                 { width: '30px', height: '30px', backgroundColor: COLORS[t] + (state.tier === t ? 'ff' : '50') });
         }
-        [['all', T('csgc_upgrade_all', 'All')], ['guns', T('csgc_upgrade_guns', 'Guns')], ['knives', T('csgc_upgrade_knives', 'Knives')], ['gloves', T('csgc_upgrade_gloves', 'Gloves')]].forEach((kind) => {
+        [['all', T('csgc_upgrade_all', 'All')], ['guns', T('csgc_upgrade_guns', 'Guns')], ['knives', T('csgc_upgrade_knives', 'Knives')],
+            ['gloves', T('csgc_upgrade_gloves', 'Gloves')], ['containers', T('csgc_upgrade_containers', 'Cases / capsules')],
+            ['music', T('csgc_upgrade_music', 'Music kits')], ['stickers', T('csgc_upgrade_stickers', 'Stickers')],
+            ['patches', T('csgc_upgrade_patches', 'Patches')], ['graffiti', T('csgc_upgrade_graffiti', 'Graffiti')],
+            ['charms', T('csgc_upgrade_charms', 'Charms')], ['agents', T('csgc_upgrade_agents', 'Agents')],
+            ['other', T('csgc_upgrade_other', 'Other')]].forEach((kind) => {
             Btn(filters, kind[1], () => { state.kind = kind[0]; state.page = 0; Render(); }, Toggle(state.kind === kind[0]));
         });
         if (state.deposits.length) {
-            Btn(filters, T('csgc_upgrade_same', 'Same weapon'), () => {
+            Btn(filters, T('csgc_upgrade_same', 'Same item type'), () => {
                 state.same = !state.same;
                 state.page = 0;
                 if (state.same) {
@@ -458,10 +490,10 @@ var CsgcUpgrader = (function () {
         for (let i = 0; i < COUNT; i++) {
             const base = i * STRIDE;
             const def = CATALOG[base];
-            if ((state.tier && CATALOG[base + 2] !== state.tier) || (state.kind !== 'all' && Kind(def) !== state.kind) || (state.same && def !== firstDef))
+            if ((state.tier && CATALOG[base + 2] !== state.tier) || (state.kind !== 'all' && Kind(i) !== state.kind) || (state.same && def !== firstDef))
                 continue;
-            for (let w = 0; w < 5; w++) {
-                const price = CATALOG[base + 3 + kind * 5 + w];
+            for (let w = 0; w < (CATALOG[base + 3] ? 1 : 5); w++) {
+                const price = Price(i, w, kind);
                 if (price && price >= min)
                     items.push({ index: i, wear: w, st: state.statTrak, price: price, tier: CATALOG[base + 2] });
             }
@@ -514,7 +546,7 @@ var CsgcUpgrader = (function () {
         if (state.busy || chance <= 0)
             return;
         UiToolkitAPI.ShowGenericPopupOkCancel(T('csgc_upgrade_title', 'Upgrader'),
-            T('csgc_upgrade_confirm', 'The skins you put in burn if it fails. Go?') + ' ' + T('csgc_upgrade_chance', 'Chance') + ': ' + Percent(chance) +
+            T('csgc_upgrade_confirm', 'The items you put in burn if it fails. Go?') + ' ' + T('csgc_upgrade_chance', 'Chance') + ': ' + Percent(chance) +
             (CURRENCY ? ' (' + Money(BetValue()) + ' → ' + Money(TargetPrice()) + ')' : ''), '', Send, () => { });
     }
     function Send() {
@@ -632,6 +664,7 @@ var CsgcUpgrader = (function () {
             }
         };
         button.SetPanelEvent('onactivate', open);
+        inventoryMain.Data().csgcCanUpgrade = CanDeposit;
         inventoryMain.Data().csgcUpgrade = (id) => {
             if (!state.busy && state.deposits.indexOf(id) < 0 && state.deposits.length < MAX_DEPOSITS) {
                 const reason = Reject(id);
@@ -642,7 +675,7 @@ var CsgcUpgrader = (function () {
                     state.note = '';
                 }
                 else {
-                    state.note = reason === 'price' ? T('csgc_upgrade_no_price', 'This skin has no market price in its wear, it can\'t go in')
+                    state.note = reason === 'price' ? T('csgc_upgrade_no_price', 'This item has no market price, it can\'t go in')
                         : T('csgc_upgrade_cant', 'This item can\'t go in the upgrader');
                 }
             }

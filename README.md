@@ -15,7 +15,7 @@ In Valve games, the Game Coordinator (GC) is the backend service behind inventor
 - **Ranks:** Competitive, Wingman and Premier CS Rating, set in the config
 - **Web inventory editor** served by the GC: add anything from a catalogue of the whole game, edit items you have (rarity, quality, wear, pattern, StatTrak counter, name tag), changes show up in game right away. Custom skins, stickers and music from loaded CSForge mods are added automatically and can be filtered with *Custom only*
 - **CSForge mod loader:** custom skins, music kits, sounds, intro video and texts, or any game file replaced, without touching the game folder
-- **Upgrader:** an inventory tab where skins go in for a chance at a pricier one, with chances from real market prices
+- **Upgrader:** an inventory tab where skins, cases, capsules, music kits, stickers, charms and other market-priced items go in for a chance at a pricier one, with chances from real market prices
 - **Dedicated server** on Windows, no Steam client needed (experimental)
 - **Linux support:** native x64 build with GCC/Clang, `cs2_gc_launcher`, Steam Runtime compatibility
 
@@ -166,16 +166,16 @@ With mods on, CSForge also patches the game's own Panorama scripts at every star
 - A case without a key used to open a window with no buttons at all during a match, not even Close. Now it opens for viewing only, with Close.
 ## Upgrader
 
-The mod `mods\upgrader`, which comes with cs2_gc (needs `"mods" "1"`, turn it off in the Mods tab): an *Upgrader* tab in the inventory, and *Upgrade* in a skin's right-click menu. Put up to 10 skins in (knives and gloves too) and pick a target. If the wheel stops in the chance arc you get the target, otherwise the skins are gone.
+The mod `mods\upgrader`, which comes with cs2_gc (needs `"mods" "1"`, turn it off in the Mods tab): an *Upgrader* tab in the inventory, and *Upgrade* in a marketable item's right-click menu. Put up to 10 items in (skins, knives, gloves, cases, capsules, music kits, stickers, charms, ...) and pick a target of the same or another kind. If the wheel stops in the chance arc you get the target, otherwise the items are gone.
 
-- **Chance:** what the bet is worth divided by the target's price. A skin worth 50 for one worth 100 is 50%. The target has to cost more than the bet, so cheaper targets aren't offered.
-- **Targets:** a skin in a given wear (FN, MW, FT, WW, BS), cheapest first, each with its price and your chance. Filters: rarity, type, same weapon, StatTrak™, and x1.5-x10 multipliers that only show targets at least that many times the bet. The skin you win gets a float within the wear you picked.
-- **Prices:** [market.csgo.com](https://market.csgo.com)'s public price list (lowest offers, no key needed). cs2_gc downloads it at game start when the saved one (`cs2_gc\prices_RUB.json`) is older than 12 hours and keeps using the old one when there's no internet. A price depends on the wear, StatTrak™ and souvenir status, like on the market. A skin that isn't on sale in its wear can't go in. Doppler phases and gems share one market name and so one price.
-- **No price list:** with `"upgrader_prices" "off"`, or without internet on the first start, the chances go by rarity, 1:10 per rarity step.
+- **Chance:** what the bet is worth divided by the target's price. An item worth 50 for one worth 100 is 50%. The target has to cost more than the bet, so cheaper targets aren't offered.
+- **Targets:** skins in a given wear (FN, MW, FT, WW, BS) or other items without wear, cheapest first, each with its price and your chance. Filters: rarity, item kind (guns, knives, gloves, cases/capsules, music, stickers, patches, graffiti, charms, agents), same definition, StatTrak™, and x1.5-x10 multipliers that only show targets at least that many times the bet. The skin you win gets a float within the wear you picked; other items come with their exact kit, color and StatTrak where applicable.
+- **Prices:** [market.csgo.com](https://market.csgo.com)'s public price list (lowest offers, no key needed). cs2_gc downloads it at game start when the saved one (`cs2_gc\prices_RUB.json`) is older than 12 hours and keeps using the old one when there's no internet. A skin's price depends on its wear, StatTrak™ and souvenir status; other items use their market name, music kit StatTrak™ and graffiti color. An item that isn't on sale can't go in or be targeted. Doppler phases and gems share one market name and so one price.
+- **No price list:** with `"upgrader_prices" "off"`, or without internet on the first start, skins are priced by rarity, 1:10 per rarity step; other items need a market price list.
 
-The roll happens in the GC, with the same prices the window shows. The won skin stays hidden until the wheel stops.
+The roll happens in the GC, with the same prices the window shows. The won item stays hidden until the wheel stops.
 
-The window is the mod's JavaScript (`mods\upgrader\panorama\`), put into the inventory scripts through its `panorama.txt`, so it can be changed without building cs2_gc. The GC fills in the catalog (`@csforge:upgrader_catalog@`) and does the bets, so the mod says `"needs" "upgrader 1"`: a copy made for another version of cs2_gc isn't applied at all, and the Mods tab says so. `build.cmd` refreshes the mod in `release\cs2_gc\mods` and keeps your `mod.txt` (on/off, priority).
+The window is the mod's JavaScript (`mods\upgrader\panorama\`), put into the inventory scripts through its `panorama.txt`, so it can be changed without building cs2_gc. The GC fills in the catalog (`@csforge:upgrader_catalog@`) and does the bets, so the mod says `"needs" "upgrader 2"`: a copy made for another version of cs2_gc isn't applied at all, and the Mods tab says so. `build.cmd` refreshes the mod in `release\cs2_gc\mods` and keeps your `mod.txt` (on/off, priority).
 
 ## Building
 

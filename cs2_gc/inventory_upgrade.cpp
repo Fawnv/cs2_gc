@@ -1,4 +1,4 @@
-// the upgrader: skins in, a chance at one dearer skin (see Inventory::Upgrade)
+// the upgrader: market items in, a chance at one dearer item (see Inventory::Upgrade)
 #include "stdafx.h"
 #include "inventory.h"
 #include "inventory_messages.h"
@@ -59,9 +59,12 @@ InventoryChangeMessages Inventory::Upgrade(std::span<const uint64_t> depositIds,
             return {};
         }
 
-        if (item->GetAttributeValue<float>(AttributeDefIndex::TexturePrefab) <= 0.0f || item->HasAttribute(AttributeDefIndex::IsRental))
+        if (item->HasAttribute(AttributeDefIndex::IsRental) || item->HasAttribute(AttributeDefIndex::ExpirationDate)
+            || item->HasAttribute(AttributeDefIndex::CasketIdLow) || item->HasAttribute(AttributeDefIndex::CasketIdHigh)
+            || item->HasAttribute(AttributeDefIndex::FreeRewardStatus)
+            || item->GetDesc().quality == Quality::Volatile || item->GetAttributeValue<uint32_t>(ToEnum<AttributeDefIndex>(2)))
         {
-            result.error = std::format("item {} isn't a painted skin of your own", itemId);
+            result.error = std::format("item {} isn't an available market item of your own", itemId);
             return {};
         }
 
@@ -84,12 +87,47 @@ InventoryChangeMessages Inventory::Upgrade(std::span<const uint64_t> depositIds,
     }
 
     const LootListItem *lootItem = m_itemSchema.FindPaintedLootListItem(target.defIndex, target.paintKit);
+    std::optional<LootListItem> unpainted;
+    bool painted = lootItem != nullptr;
+    if (!painted)
+    {
+        unpainted = m_itemSchema.FindUnpaintedItem(target.defIndex, target.paintKit);
+        lootItem = unpainted ? &*unpainted : nullptr;
+    }
     float minWear = lootItem ? (std::max)(SkinPrices::WearMin(target.wear), lootItem->minFloat) : 0.0f;
     float maxWear = lootItem ? (std::min)(SkinPrices::WearMax(target.wear), lootItem->maxFloat) : 0.0f;
-    if (!lootItem || target.wear < 0 || target.wear >= SkinPrices::WearCount || minWear >= maxWear)
+    bool canStatTrak = lootItem && (lootItem->type == LootListItemMusicKit || (painted && FromEnum(target.defIndex) < 1000));
+    if (!lootItem || target.wear < 0 || target.wear >= SkinPrices::WearCount || (painted && minWear >= maxWear)
+        || (!painted && target.wear != 0) || (target.statTrak && !canStatTrak)
+        || (target.tint && (lootItem->type != LootListItemSpray || target.tint > FromEnum(GraffitiTint::Max))))
     {
         result.error = std::format("no such target {} paint {} wear {}", FromEnum(target.defIndex), target.paintKit, target.wear);
         return {};
+    }
+
+    // Prepare the reward before consuming anything: an invalid/uncreatable target must not burn
+    // the bet, even when the roll would lose.
+    ItemDesc desc{};
+    if (!m_itemSchema.ItemDescForLootListItem(*lootItem, target.statTrak, ItemOriginCrafted, UnacknowledgedCrafted, desc))
+    {
+        result.error = "the target couldn't be made";
+        return {};
+    }
+    for (ItemAttribute &attribute : desc.attributes)
+    {
+        if (painted && attribute.DefIndex() == AttributeDefIndex::TextureWear)
+        {
+            float wear = Random::Float(minWear, maxWear);
+            attribute.Value() = (std::min)(wear, std::nextafter(maxWear, minWear));
+        }
+        if (lootItem->type == LootListItemSpray && attribute.DefIndex() == AttributeDefIndex::SprayTintId)
+        {
+            attribute.Value() = target.tint;
+        }
+    }
+    if (lootItem->type == LootListItemKeychain)
+    {
+        desc.attributes.emplace_back(AttributeDefIndex::KeychainSeed0, static_cast<float>(Random::Uint32(1, 100000)));
     }
 
     result.chance = static_cast<double>(worth) / static_cast<double>(target.price);
@@ -104,34 +142,13 @@ InventoryChangeMessages Inventory::Upgrade(std::span<const uint64_t> depositIds,
 
     if (result.won)
     {
-        // gloves have no StatTrak (defs from 1000 up)
-        bool statTrak = target.statTrak && FromEnum(target.defIndex) < 1000;
-        ItemDesc desc{};
-        if (m_itemSchema.ItemDescForLootListItem(*lootItem, statTrak, ItemOriginCrafted, UnacknowledgedCrafted, desc))
-        {
-            // the wear that was priced, within the finish's own range (a hair below the next wear's start)
-            float wear = Random::Float(minWear, maxWear);
-            wear = (std::min)(wear, std::nextafter(maxWear, minWear));
-            for (ItemAttribute &attribute : desc.attributes)
-            {
-                if (attribute.DefIndex() == AttributeDefIndex::TextureWear)
-                {
-                    attribute.Value() = wear;
-                }
-            }
-            Item &created = CreateItem(modify, std::move(desc));
-            result.itemId = created.FullIdFor(AccountId());
-        }
-        else
-        {
-            result.error = "the target couldn't be made";
-            result.won = false;
-        }
+        Item &created = CreateItem(modify, std::move(desc));
+        result.itemId = created.FullIdFor(AccountId());
     }
 
     result.done = true;
     Platform::Print("Upgrader: {} deposits worth {} for {} paint {} wear {}{} worth {}, chance {:.4f}%, roll {:.4f}%: {}\n",
-        deposits.size(), worth, FromEnum(target.defIndex), target.paintKit, SkinPrices::WearName(target.wear),
+        deposits.size(), worth, FromEnum(target.defIndex), target.paintKit, painted ? SkinPrices::WearName(target.wear) : "none",
         target.statTrak ? " StatTrak" : "", target.price, result.chance * 100.0, rolled * 100.0, result.won ? "won" : "lost");
     return FinishChanges(modify);
 }

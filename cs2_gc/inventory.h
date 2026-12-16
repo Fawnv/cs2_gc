@@ -138,7 +138,7 @@ public:
     // levels: 5000 xp each, up to 40 (MyPersonaAPI.GetXpPerLevel). The first level up of a week
     // (Wednesday 00:00 UTC) earns the weekly care package: 4 items to pick 2 from
     InventoryChangeMessages AddXp(uint32_t xp, std::string_view reason);
-    // the upgrader (an in-game window CSForge adds): skins in, one dearer skin out, with a chance of
+    // the upgrader (an in-game window CSForge adds): market-priced items in, one dearer item out, with a chance of
     // what the deposits are worth over what the target is (50 for 100: 50%). A target worth no more
     // than the deposits is refused. The deposits are gone either way
     struct UpgradeResult
@@ -152,10 +152,11 @@ public:
     struct UpgradeOffer
     {
         ItemDefIndex defIndex{};
-        uint32_t paintKit{};
-        int wear{}; // 0 Factory New .. 4 Battle-Scarred: the new item's float is in that range
+        uint32_t paintKit{}; // paint/sticker/music/charm kit, or 0 for a definition-only item
+        int wear{}; // skins: 0 Factory New .. 4 Battle-Scarred; other items: 0, no wear
         bool statTrak{};
         uint64_t price{}; // in the deposits' unit, 0 = not on sale
+        uint32_t tint{}; // graffiti color, 0 for other items
     };
     using UpgradePriceFn = uint64_t (*)(const Item &item); // a deposit's worth, 0 = none
     // the color tier in the window: the rarity, 7 for knives and gloves

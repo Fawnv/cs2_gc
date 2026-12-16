@@ -173,6 +173,7 @@ StickerKitInfo::StickerKitInfo(const KeyValue &key)
     : m_defIndex{ FromString<uint32_t>(key.Name()) }
     , m_rarity{ Rarity::Common }
 {
+    m_nameToken = key.GetString("item_name", key.GetString("loc_name"));
     std::string_view rarity = key.GetString("item_rarity");
     if (rarity.size())
     {
@@ -184,6 +185,7 @@ MusicDefinitionInfo::MusicDefinitionInfo(const KeyValue &key)
     : m_defIndex{ FromString<uint32_t>(key.Name()) }
 {
     assert(m_defIndex);
+    m_nameToken = key.GetString("loc_name");
 }
 
 Rarity LootListItem::CaseRarity() const
@@ -598,6 +600,77 @@ const LootListItem *ItemSchema::FindPaintedLootListItem(ItemDefIndex defIndex, u
         }
     }
     return nullptr;
+}
+
+std::vector<ItemSchema::UnpaintedItem> ItemSchema::UnpaintedItems() const
+{
+    std::map<std::pair<ItemDefIndex, uint32_t>, UnpaintedItem> unique;
+    auto add = [&](ItemDefIndex def, uint32_t kit, LootListItemType type, Rarity rarity, std::string_view token) {
+        auto it = m_itemInfo.find(def);
+        if (it == m_itemInfo.end() || it->second.m_baseItem || it->second.m_cannotTrade || token.empty())
+        {
+            return;
+        }
+        LootListItem item{};
+        item.itemInfo = &it->second;
+        item.type = type;
+        item.kitDefIndex = kit;
+        item.rarity = rarity;
+        item.quality = it->second.m_quality;
+        unique.try_emplace({ def, kit }, UnpaintedItem{ item, token });
+    };
+    for (const auto &[def, info] : m_itemInfo)
+    {
+        // Coupons are shop aliases, not the item received. Generic kit definitions need a kit.
+        if (info.m_isCoupon || info.m_isSelfOpeningPurchase || def == ItemDefIndex::Sticker || def == ItemDefIndex::MusicKit
+            || def == ItemDefIndex::Spray || def == ItemDefIndex::SprayPaint || def == ItemDefIndex::Patch || def == ItemDefIndex::Keychain
+            || info.m_itemClass.starts_with("weapon_")
+            // Gloves are wearable_item too, but agents ("customplayer_...") have their own market
+            // prices and must stay in the catalog.
+            || (info.m_itemClass == "wearable_item" && !info.m_name.starts_with("customplayer_")))
+        {
+            continue;
+        }
+        add(def, 0, LootListItemNoAttribute, info.m_rarity, info.m_itemNameToken);
+    }
+    for (const auto &[name, kit] : m_stickerKitInfo)
+    {
+        if (!kit.m_defIndex)
+        {
+            continue;
+        }
+        bool spray = kit.m_nameToken.starts_with("#SprayKit");
+        bool patch = kit.m_nameToken.starts_with("#PatchKit");
+        add(spray ? ItemDefIndex::Spray : patch ? ItemDefIndex::Patch : ItemDefIndex::Sticker, kit.m_defIndex,
+            spray ? LootListItemSpray : patch ? LootListItemPatch : LootListItemSticker, kit.m_rarity, kit.m_nameToken);
+    }
+    for (const auto &[name, kit] : m_musicDefinitionInfo)
+    {
+        add(ItemDefIndex::MusicKit, kit.m_defIndex, LootListItemMusicKit, Rarity::Rare, kit.m_nameToken);
+    }
+    for (const auto &[name, kit] : m_keychainInfo)
+    {
+        add(ItemDefIndex::Keychain, kit.m_defIndex, LootListItemKeychain, kit.m_rarity, kit.m_nameToken);
+    }
+    std::vector<UnpaintedItem> result;
+    result.reserve(unique.size());
+    for (const auto &[key, item] : unique)
+    {
+        result.push_back(item);
+    }
+    return result;
+}
+
+std::optional<LootListItem> ItemSchema::FindUnpaintedItem(ItemDefIndex defIndex, uint32_t kit) const
+{
+    for (const UnpaintedItem &candidate : UnpaintedItems())
+    {
+        if (candidate.item.itemInfo->m_defIndex == defIndex && candidate.item.kitDefIndex == kit)
+        {
+            return candidate.item;
+        }
+    }
+    return std::nullopt;
 }
 
 std::string_view ItemSchema::ItemNameToken(ItemDefIndex defIndex) const
@@ -1254,6 +1327,12 @@ void ItemSchema::ParseItemRecursive(ItemInfo &info, const KeyValue &itemKey, con
     {
         info.m_itemNameToken = itemName;
     }
+    std::string_view itemClass = itemKey.GetString("item_class");
+    if (!itemClass.empty())
+    {
+        info.m_itemClass = itemClass;
+    }
+    info.m_baseItem = itemKey.GetNumber("baseitem", info.m_baseItem);
 
     std::string_view image = itemKey.GetString("image_inventory");
     if (image.size())
@@ -1304,6 +1383,11 @@ void ItemSchema::ParseItemRecursive(ItemInfo &info, const KeyValue &itemKey, con
         for (const KeyValue &attributeKey : attributes->Subkeys())
         {
             ParseItemAttribute(info, attributeKey);
+            if (attributeKey.Name() == "cannot trade")
+            {
+                info.m_cannotTrade = attributeKey.Subkeys().empty() ? FromString<int>(attributeKey.String()) != 0
+                    : attributeKey.GetNumber<int>("value") != 0;
+            }
         }
     }
 }

@@ -4,9 +4,9 @@
 {
 	// cs2_gc's side of the upgrader in this version: the catalog the window gets
 	// (@csforge:upgrader_catalog@...) and the bets it sends. Another version: nothing is applied
-	"needs"		"upgrader 1"
+	"needs"		"upgrader 2"
 
-	// Upgrade in the context menu of a skin
+	// Upgrade in the context menu of a market item
 	"menu"
 	{
 		"file"		"panorama/scripts/common/item_context_entries.vts_c"

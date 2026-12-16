@@ -9,6 +9,7 @@
 #include "stdafx.h"
 #include "case_opening.h"
 #include "config.h"
+#include "gc_client.h"
 #include "mod_loader.h"
 #include "editor_catalog.h"
 #include "skin_prices.h"
@@ -1442,13 +1443,133 @@ int main(int argc, char **argv)
         bool known = entries != nullptr;
         int found = 0;
         for (const char *name : { "tournament_pass_aus2025", "crate_sticker_pack_bud2025_legends", "crate_bud2025_promo_de_train",
-                 "tournament_pass_cologne2026", "crate_community_36", "crate_community_37", "sticker_display_case" })
+                 "tournament_pass_cologne2026", "crate_community_36", "crate_community_37", "sticker_display_case",
+                 "coupon - alleycvt_01", "coupon - alleycvt_01_stattrak", "coupon - vicetone_01", "coupon - vicetone_01_stattrak",
+                 "coupon - initiators_musickit_capsule", "coupon - initiators_stattrak_musickit_capsule" })
         {
             const KeyValue *entry = entries ? entries->GetSubkey(name) : nullptr;
             found += entry ? 1 : 0;
             known &= entry && schema.ItemDefIndexByName(entry->GetString("item_link")).has_value();
         }
-        CHECK(known && found == 7, "price sheet sells the 2025/2026 majors, terminals and the slab, every link is a real item (%d/7)", found);
+        CHECK(known && found == 13, "price sheet sells the 2025/2026 majors, terminals, the slab and the new music kits, every link is a real item (%d/13)", found);
+
+        // a user who has never replaced their price_sheet.txt still gets the new kits: the GC adds
+        // the missing coupons from the game's own item schema when it sends the store its price list
+        std::string sheetText;
+        if (FILE *f = Platform::OpenFile(Platform::DataPath("price_sheet.txt"), "rb"))
+        {
+            char buffer[65536];
+            size_t got;
+            while ((got = fread(buffer, 1, sizeof(buffer), f)) > 0)
+            {
+                sheetText.append(buffer, got);
+            }
+            fclose(f);
+        }
+        KeyValueRead sheet{ Platform::DataPath("price_sheet.txt").c_str() };
+        bool unchanged = sheet.Good() && PriceSheetWithMusicKits(sheetText, sheet) == sheetText;
+        size_t at = sheetText.find("\"coupon - alleycvt_01\"");
+        size_t brace = at == std::string::npos ? std::string::npos : sheetText.find('{', at);
+        size_t end = std::string::npos;
+        if (brace != std::string::npos)
+        {
+            int depth = 0;
+            bool quoted = false, escaped = false;
+            for (size_t i = brace; i < sheetText.size(); i++)
+            {
+                char c = sheetText[i];
+                if (quoted)
+                {
+                    if (escaped)
+                    {
+                        escaped = false;
+                    }
+                    else if (c == '\\')
+                    {
+                        escaped = true;
+                    }
+                    else if (c == '"')
+                    {
+                        quoted = false;
+                    }
+                }
+                else if (c == '"')
+                {
+                    quoted = true;
+                }
+                else if (c == '{')
+                {
+                    depth++;
+                }
+                else if (c == '}' && --depth == 0)
+                {
+                    end = i + 1;
+                    break;
+                }
+            }
+        }
+        bool merged = false;
+        if (end != std::string::npos)
+        {
+            std::string old = sheetText.substr(0, at) + sheetText.substr(end);
+            // the store lists items from store_banner_layout, not from entries: remove that too
+            size_t bannerAt = old.find("\"7053\"");
+            size_t bannerBrace = bannerAt == std::string::npos ? std::string::npos : old.find('{', bannerAt);
+            size_t bannerEnd = std::string::npos;
+            if (bannerBrace != std::string::npos)
+            {
+                int depth = 0;
+                bool quoted = false, escaped = false;
+                for (size_t i = bannerBrace; i < old.size(); i++)
+                {
+                    char c = old[i];
+                    if (quoted)
+                    {
+                        if (escaped)
+                        {
+                            escaped = false;
+                        }
+                        else if (c == '\\')
+                        {
+                            escaped = true;
+                        }
+                        else if (c == '"')
+                        {
+                            quoted = false;
+                        }
+                    }
+                    else if (c == '"')
+                    {
+                        quoted = true;
+                    }
+                    else if (c == '{')
+                    {
+                        depth++;
+                    }
+                    else if (c == '}' && --depth == 0)
+                    {
+                        bannerEnd = i + 1;
+                        break;
+                    }
+                }
+            }
+            if (bannerEnd != std::string::npos)
+            {
+                old = old.substr(0, bannerAt) + old.substr(bannerEnd);
+            }
+            KeyValueRead oldSheet;
+            oldSheet.MergeToFromBuffer("old price sheet", old.data(), old.size());
+            std::string fixed = PriceSheetWithMusicKits(old, oldSheet);
+            KeyValueRead fixedSheet;
+            fixedSheet.MergeToFromBuffer("fixed price sheet", fixed.data(), fixed.size());
+            const KeyValue *fixedStore = fixedSheet.Root().GetSubkey("store");
+            const KeyValue *fixedEntries = fixedStore ? fixedStore->GetSubkey("entries") : nullptr;
+            const KeyValue *fixedBanner = fixedStore ? fixedStore->GetSubkey("store_banner_layout") : nullptr;
+            merged = bannerAt != std::string::npos && fixed != old && fixedEntries && fixedBanner
+                && fixedEntries->GetSubkey("coupon - alleycvt_01") && fixedEntries->GetSubkey("coupon - alleycvt_01_stattrak")
+                && fixedEntries->GetSubkey("coupon - vicetone_01") && fixedBanner->GetSubkey("7053");
+        }
+        CHECK(unchanged && merged, "the old store price sheet is topped up with the missing music kit coupons and banners at runtime");
     }
 
     printf("[storage unit activation]\n");
@@ -2208,7 +2329,7 @@ int main(int argc, char **argv)
                 }
                 fclose(f);
             }
-            size_t versionAt = panorama.find("\"upgrader 1\"");
+            size_t versionAt = panorama.find("\"upgrader 2\"");
             if (versionAt != std::string::npos)
             {
                 panorama.replace(versionAt, 12, "\"upgrader 99\"");
@@ -2223,7 +2344,7 @@ int main(int argc, char **argv)
             bool menuIn = VpkReadFile(ModLoader::BuiltVpkPath(), "panorama/scripts/common/item_context_entries.vts_c", menuData);
             std::vector<ModLoader::ModProblem> versionProblems = upgraderProblems();
             CHECK(versionAt != std::string::npos && !menuIn && ModLoader::UpgraderCatalog().empty() && versionProblems.size() == 1
-                    && versionProblems[0].error && versionProblems[0].text.find("upgrader 99, this cs2_gc has upgrader 1") != std::string::npos,
+                    && versionProblems[0].error && versionProblems[0].text.find("upgrader 99, this cs2_gc has upgrader 2") != std::string::npos,
                 "an upgrader mod for another version: an error, no menu entry, no catalog (%s)",
                 versionProblems.empty() ? "no problem" : versionProblems[0].text.c_str());
         }
@@ -2242,12 +2363,23 @@ int main(int argc, char **argv)
             "{\"market_hash_name\":\"AK-47 | Redline (Factory New)\",\"volume\":0,\"price\":\"999.00\"},"
             "{\"market_hash_name\":\"StatTrak\xE2\x84\xA2 AK-47 | Redline (Field-Tested)\",\"volume\":90,\"price\":\"300.00\"},"
             "{\"market_hash_name\":\"\\u2605 Karambit | Fade (Factory New)\",\"volume\":5,\"price\":\"80000.00\"},"
-            "{\"market_hash_name\":\"\\u2605 StatTrak\\u2122 Karambit | Fade (Factory New)\",\"volume\":1,\"price\":\"160000\"},"
+             "{\"market_hash_name\":\"\\u2605 StatTrak\\u2122 Karambit | Fade (Factory New)\",\"volume\":1,\"price\":\"160000\"},"
+            "{\"market_hash_name\":\"Dreams & Nightmares Case\",\"volume\":10,\"price\":\"25.00\"},"
+            "{\"market_hash_name\":\"Sticker Capsule\",\"volume\":10,\"price\":\"200.00\"},"
+            "{\"market_hash_name\":\"Music Kit | Daniel Sadowski, Crimson Assault\",\"volume\":10,\"price\":\"60.00\"},"
+            "{\"market_hash_name\":\"StatTrak\xE2\x84\xA2 Music Kit | Daniel Sadowski, Crimson Assault\",\"volume\":10,\"price\":\"120.00\"},"
+            "{\"market_hash_name\":\"Sticker | Black Dog\",\"volume\":10,\"price\":\"5.00\"},"
+            "{\"market_hash_name\":\"Charm | Lil' Ava\",\"volume\":10,\"price\":\"10.00\"},"
+            "{\"market_hash_name\":\"Sealed Graffiti | X-Axes (Brick Red)\",\"volume\":10,\"price\":\"7.00\"},"
+            "{\"market_hash_name\":\"Sealed Graffiti | X-Axes (Blood Red)\",\"volume\":10,\"price\":\"8.00\"},"
+            "{\"market_hash_name\":\"Storage Unit\",\"volume\":10,\"price\":\"100.00\"},"
+            "{\"market_hash_name\":\"Dust II Pin\",\"volume\":10,\"price\":\"150.00\"},"
+            "{\"market_hash_name\":\"Special Agent Ava | FBI\",\"volume\":10,\"price\":\"100.00\"},"
             "{\"market_hash_name\":\"Sticker | Nothing } here\",\"volume\":1,\"price\":\"0\"}]}";
         SkinPrices::PriceList list;
         std::string error;
         bool parsed = list.Parse(json, error);
-        CHECK(parsed && list.Currency() == "RUB" && list.Time() == 1794140264 && list.Size() == 9
+        CHECK(parsed && list.Currency() == "RUB" && list.Time() == 1794140264 && list.Size() == 20
                 && list.Find("AK-47 | Redline (Field-Tested)") == 10000
                 && list.Find(SkinPrices::MarketHashName("AK-47", "Case Hardened", 0, false, true, false)) == 8000
                 && list.Find(SkinPrices::MarketHashName("Karambit", "Fade", 0, true, true, false)) == 16000000,
@@ -2261,7 +2393,7 @@ int main(int argc, char **argv)
             fwrite(fresh.data(), 1, fresh.size(), f);
             fclose(f);
             SkinPrices::PriceList cached;
-            CHECK(SkinPrices::LoadPriceList("TST", 12, cached) && cached.Currency() == "TST" && cached.Size() == 9,
+            CHECK(SkinPrices::LoadPriceList("TST", 12, cached) && cached.Currency() == "TST" && cached.Size() == 20,
                 "a cached list an hour old is used as it is (%zu prices)", cached.Size());
         }
         CHECK(SkinPrices::WearOf(0.0f) == 0 && SkinPrices::WearOf(0.07f) == 1 && SkinPrices::WearOf(0.2f) == 2
@@ -2283,10 +2415,25 @@ int main(int argc, char **argv)
         };
         const ModLoader::UpgradeTarget *redline = find(7, 282);
         const ModLoader::UpgradeTarget *fade = find(507, 38);
+        const ModLoader::UpgradeTarget *dreams = find(4818, 0);
+        const ModLoader::UpgradeTarget *capsule = find(4007, 0);
+        const ModLoader::UpgradeTarget *music = find(1314, 3);
+        const ModLoader::UpgradeTarget *sticker = find(1209, 18);
+        const ModLoader::UpgradeTarget *charm = find(1355, 1);
+        const ModLoader::UpgradeTarget *graffiti = find(1348, 1697);
+        const ModLoader::UpgradeTarget *agent = find(5308, 0);
         CHECK(skins > 1500 && ModLoader::UpgraderCurrency() == "RUB" && redline && fade
                 && redline->price[2] == 10000 && redline->statTrak[2] == 30000 && redline->price[0] == 0 && redline->price[1] == 0
                 && fade->price[0] == 8000000 && fade->statTrak[0] == 16000000 && fade->souvenir[0] == 0,
             "the catalog: English names from the game, Redline FT 100 (ST 300), no Factory New for it (0.1-0.7); Karambit Fade FN 80000");
+        CHECK(dreams && dreams->kind == 1 && dreams->price[0] == 2500 && !dreams->price[1]
+                && capsule && capsule->kind == 1 && capsule->price[0] == 20000
+                && music && music->kind == 2 && music->price[0] == 6000 && music->statTrak[0] == 12000
+                && sticker && sticker->price[0] == 500 && charm && charm->price[0] == 1000
+                && graffiti && graffiti->tint == 1 && graffiti->price[0] == 700
+                && agent && agent->kind == 7 && agent->price[0] == 10000
+                && !find(1201, 0) && !find(6001, 0) && find(6101, 0),
+            "market items: cases, capsules, music + StatTrak, stickers, charms, tinted graffiti, agents; no storage unit or genuine pin even with a matching price");
 
         // 1-4 AK-47 Case Hardened FT (50), 5 one in Battle-Scarred (not on sale), 11 StatTrak FN (80),
         // 12 Fire Serpent FN (2000), 13 a rental, 14 Case Hardened FN with the star from the editor (60)
@@ -2308,6 +2455,22 @@ int main(int argc, char **argv)
             item(12, 7, 4, 6, "\t\t\t\"6\"\t\t\"180\"\n");
             item(13, 7, 4, 3, "\t\t\t\"6\"\t\t\"44\"\n\t\t\t\"8\"\t\t\"0.2\"\n\t\t\t\"297\"\t\t\"1\"\n");
             item(14, 7, 3, 3, "\t\t\t\"6\"\t\t\"44\"\n");
+            item(20, 4818, 4, 1, "");
+            item(21, 1314, 4, 3, "\t\t\t\"166\"\t\t\"3\"\n");
+            item(22, 1209, 4, 1, "\t\t\t\"113\"\t\t\"18\"\n");
+            item(23, 1355, 4, 3, "\t\t\t\"299\"\t\t\"1\"\n");
+            item(24, 1348, 4, 1, "\t\t\t\"113\"\t\t\"1697\"\n\t\t\t\"233\"\t\t\"2\"\n");
+            // inventory.txt stores the casket ID halves reversed (Item remaps them on load).
+            item(25, 4818, 4, 1, "\t\t\t\"272\"\t\t\"0\"\n\t\t\t\"273\"\t\t\"26\"\n");
+            item(26, 1201, 4, 1, "");
+            item(27, 1314, 9, 3, "\t\t\t\"166\"\t\t\"3\"\n\t\t\t\"80\"\t\t\"0\"\n\t\t\t\"81\"\t\t\"1\"\n");
+            item(28, 1349, 4, 1, "\t\t\t\"113\"\t\t\"1697\"\n\t\t\t\"233\"\t\t\"1\"\n\t\t\t\"232\"\t\t\"50\"\n");
+            item(29, 7, 0, 1, "");
+            item(30, 4818, 4, 1, "");
+            item(31, 1209, 4, 1, "\t\t\t\"113\"\t\t\"18\"\n");
+            item(32, 1209, 4, 1, "\t\t\t\"113\"\t\t\"18\"\n");
+            item(33, 5308, 4, 1, ""); // Special Agent Ava | FBI
+            item(34, 4818, 4, 1, "");
             fprintf(f, "}\n");
             fclose(f);
         }
@@ -2349,7 +2512,7 @@ int main(int argc, char **argv)
         {
             auto offer = [](const ModLoader::UpgradeTarget &target, int wear, bool statTrak) {
                 return Inventory::UpgradeOffer{ ToEnum<ItemDefIndex>(target.defIndex), target.paintKit, wear, statTrak,
-                    statTrak ? target.statTrak[wear] : target.price[wear] };
+                    statTrak ? target.statTrak[wear] : target.price[wear], target.tint };
             };
             const auto price = &ModLoader::UpgraderItemPrice;
 
@@ -2399,6 +2562,88 @@ int main(int argc, char **argv)
                     && hasKills && wear >= 0.0f && wear < 0.07f,
                 "a StatTrak Case Hardened FN (80) for a StatTrak Karambit Fade FN (160000): 0.05%%, the knife comes StatTrak, unusual, Factory New (%s)",
                 gold.error.c_str());
+
+            if (dreams && capsule && music && sticker && charm && graffiti && agent)
+            {
+                Inventory::UpgradeResult caseToSkin, musicToCase, mixed, toMusic, toGraffiti, toCharm;
+                inventory.Upgrade(std::vector<uint64_t>{ id(20) }, offer(*redline, 2, false), price, caseToSkin, 0.0f);
+                now = items();
+                CHECK(caseToSkin.done && caseToSkin.won && std::abs(caseToSkin.chance - 0.25) < 1e-9
+                        && !now.contains(id(20)) && now[caseToSkin.itemId].def_index() == 7,
+                    "Dreams & Nightmares Case -> skin, real market prices and 25%% chance");
+                inventory.Upgrade(std::vector<uint64_t>{ id(21) }, offer(*capsule, 0, false), price, musicToCase, 0.0f);
+                now = items();
+                CHECK(musicToCase.done && musicToCase.won && std::abs(musicToCase.chance - 0.3) < 1e-9
+                        && now[musicToCase.itemId].def_index() == 4007 && now[musicToCase.itemId].attribute_size() == 0,
+                    "music kit -> capsule: a plain container, no fake paint or wear");
+                inventory.Upgrade(std::vector<uint64_t>{ id(4), id(22), id(23), id(24) }, offer(*capsule, 0, false), price, mixed, 0.99f);
+                now = items();
+                CHECK(mixed.done && !mixed.won && std::abs(mixed.chance - 0.365) < 1e-9
+                        && !now.contains(id(4)) && !now.contains(id(22)) && !now.contains(id(23)) && !now.contains(id(24)),
+                    "mixed bet: skin + sticker + charm + Blood Red graffiti, all consumed on a loss");
+                inventory.Upgrade(std::vector<uint64_t>{ id(30) }, offer(*music, 0, true), price, toMusic, 0.0f);
+                now = items();
+                auto uintOf = [](const CSOEconItem &item, AttributeDefIndex attribute) {
+                    for (const CSOEconItemAttribute &a : item.attribute())
+                    {
+                        if (a.def_index() == FromEnum(attribute) && a.value_bytes().size() == 4)
+                        {
+                            uint32_t value;
+                            memcpy(&value, a.value_bytes().data(), 4);
+                            return value;
+                        }
+                    }
+                    return UINT32_MAX;
+                };
+                CHECK(toMusic.done && toMusic.won && now[toMusic.itemId].def_index() == 1314
+                        && uintOf(now[toMusic.itemId], AttributeDefIndex::MusicId) == 3
+                        && uintOf(now[toMusic.itemId], AttributeDefIndex::KillEater) == 0
+                        && uintOf(now[toMusic.itemId], AttributeDefIndex::KillEaterScoreType) == 1,
+                    "case -> StatTrak music kit, correct music ID and MVP counter");
+                inventory.Upgrade(std::vector<uint64_t>{ id(31) }, offer(*graffiti, 0, false), price, toGraffiti, 0.0f);
+                now = items();
+                CHECK(toGraffiti.done && toGraffiti.won && now[toGraffiti.itemId].def_index() == 1348
+                        && uintOf(now[toGraffiti.itemId], AttributeDefIndex::StickerId0) == 1697
+                        && uintOf(now[toGraffiti.itemId], AttributeDefIndex::SprayTintId) == 1,
+                    "sticker -> sealed graffiti, exact kit and priced tint");
+                inventory.Upgrade(std::vector<uint64_t>{ id(32) }, offer(*charm, 0, false), price, toCharm, 0.0f);
+                now = items();
+                CHECK(toCharm.done && toCharm.won && now[toCharm.itemId].def_index() == 1355
+                        && uintOf(now[toCharm.itemId], AttributeDefIndex::KeychainId0) == 1
+                        && floatOf(now[toCharm.itemId], AttributeDefIndex::KeychainSeed0) >= 1.0f,
+                    "sticker -> charm, correct charm ID and pattern seed");
+                size_t count = items().size();
+                Inventory::UpgradeResult stored, storage, unsealed, stock, badWear, badStatTrak;
+                inventory.Upgrade(std::vector<uint64_t>{ id(25) }, offer(*capsule, 0, false), price, stored, 0.0f);
+                inventory.Upgrade(std::vector<uint64_t>{ id(26) }, offer(*capsule, 0, false), price, storage, 0.0f);
+                inventory.Upgrade(std::vector<uint64_t>{ id(28) }, offer(*capsule, 0, false), price, unsealed, 0.0f);
+                inventory.Upgrade(std::vector<uint64_t>{ id(29) }, offer(*capsule, 0, false), price, stock, 0.0f);
+                auto invalid = offer(*capsule, 0, false);
+                invalid.wear = 1;
+                inventory.Upgrade(std::vector<uint64_t>{ id(27) }, invalid, price, badWear, 0.0f);
+                invalid.wear = 0;
+                invalid.statTrak = true;
+                inventory.Upgrade(std::vector<uint64_t>{ id(27) }, invalid, price, badStatTrak, 0.0f);
+                CHECK(!stored.done && !storage.done && !unsealed.done && !stock.done && !badWear.done && !badStatTrak.done
+                        && items().size() == count,
+                    "refused without burning: stored item, storage unit, unsealed graffiti, stock gun, capsule wear or StatTrak");
+                // A won skin is a regular deposit too.
+                inventory.Upgrade(std::vector<uint64_t>{ caseToSkin.itemId }, offer(*capsule, 0, false), price, mixed, 0.0f);
+                now = items();
+                CHECK(mixed.done && mixed.won && now[mixed.itemId].def_index() == 4007,
+                    "skin -> capsule: market items work in both directions");
+                Inventory::UpgradeResult toAgent, fromAgent;
+                inventory.Upgrade(std::vector<uint64_t>{ id(34) }, offer(*agent, 0, false), price, toAgent, 0.0f);
+                now = items();
+                CHECK(toAgent.done && toAgent.won && now[toAgent.itemId].def_index() == 5308
+                        && now[toAgent.itemId].attribute_size() == 0,
+                    "case -> agent, no paint or wear on the new agent (%s)", toAgent.error.c_str());
+                inventory.Upgrade(std::vector<uint64_t>{ id(33) }, offer(*capsule, 0, false), price, fromAgent, 0.0f);
+                now = items();
+                CHECK(fromAgent.done && fromAgent.won && std::abs(fromAgent.chance - 0.5) < 1e-9
+                        && now[fromAgent.itemId].def_index() == 4007,
+                    "agent -> capsule: agents are priced and can be deposited (50%%) (%s)", fromAgent.error.c_str());
+            }
         }
         else
         {
@@ -2420,7 +2665,7 @@ int main(int argc, char **argv)
             if (real.Parse(realJson, error))
             {
                 ModLoader::BuildUpgraderCatalog(&real);
-                size_t priced = 0, knivesPriced = 0, glovesPriced = 0, knivesAll = 0, glovesAll = 0;
+                size_t priced = 0, knivesPriced = 0, glovesPriced = 0, knivesAll = 0, glovesAll = 0, agentsPriced = 0;
                 for (const ModLoader::UpgradeTarget &target : ModLoader::UpgraderCatalog())
                 {
                     bool any = false;
@@ -2429,19 +2674,21 @@ int main(int argc, char **argv)
                         any |= p != 0;
                     }
                     priced += any;
-                    bool knife = target.defIndex >= 500 && target.defIndex < 1000;
-                    bool gloves = target.defIndex >= 4700;
+                    bool knife = !target.kind && target.defIndex >= 500 && target.defIndex < 1000;
+                    bool gloves = !target.kind && target.defIndex >= 4700;
                     knivesAll += knife;
                     glovesAll += gloves;
                     knivesPriced += knife && any;
                     glovesPriced += gloves && any;
+                    agentsPriced += target.kind == 7 && any;
                     if (!any)
                     {
                         printf("    no price: def %u paint %u\n", target.defIndex, target.paintKit);
                     }
                 }
-                printf("  info real list (%zu prices): %zu of %zu skins priced, knives %zu/%zu, gloves %zu/%zu\n", real.Size(), priced,
-                    ModLoader::UpgraderCatalog().size(), knivesPriced, knivesAll, glovesPriced, glovesAll);
+                printf("  info real list (%zu prices): %zu of %zu items priced, knives %zu/%zu, gloves %zu/%zu, agents %zu\n", real.Size(), priced,
+                    ModLoader::UpgraderCatalog().size(), knivesPriced, knivesAll, glovesPriced, glovesAll, agentsPriced);
+                CHECK(agentsPriced > 0, "the real list: agents get their own upgrader targets (%zu)", agentsPriced);
             }
         }
     }

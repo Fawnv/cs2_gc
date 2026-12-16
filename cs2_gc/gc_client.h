@@ -6,6 +6,11 @@
 #include "match_tracker.h"
 
 class GCMessageRead;
+class KeyValueRead;
+
+// the store's 2022 price sheet plus the music kit coupons the game has added since then;
+// exported for the offline self-test
+std::string PriceSheetWithMusicKits(std::string_view text, const KeyValueRead &read);
 
 class CMsgClientWelcome;
 class CMsgCStrike15Welcome;

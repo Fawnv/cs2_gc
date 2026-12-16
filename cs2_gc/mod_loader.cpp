@@ -10,6 +10,7 @@
 #include <atomic>
 #include <filesystem>
 #include <mutex>
+#include <tuple>
 #include <funchook.h>
 
 #ifdef _WIN32
@@ -869,7 +870,7 @@ static constexpr PanoramaFix StaticPanoramaFixes[] = {
 
 static std::vector<UpgradeTarget> s_upgraderCatalog;
 static bool s_upgraderBuilt; // this Build made the catalog already
-static std::unordered_map<uint64_t, size_t> s_upgraderIndex; // def << 32 | paint kit -> catalog index
+static std::map<std::tuple<uint32_t, uint32_t, uint32_t>, size_t> s_upgraderIndex; // def, kit, graffiti tint
 static std::string s_upgraderCurrency;
 static int64_t s_upgraderPriceTime;
 
@@ -1023,14 +1024,55 @@ size_t BuildUpgraderCatalog(const SkinPrices::PriceList *prices)
             found += target.price[wear] || target.statTrak[wear] || target.souvenir[wear];
         }
 
-        s_upgraderIndex[(static_cast<uint64_t>(target.defIndex) << 32) | target.paintKit] = s_upgraderCatalog.size();
+        s_upgraderIndex[{ target.defIndex, target.paintKit, 0 }] = s_upgraderCatalog.size();
         s_upgraderCatalog.push_back(target);
+    }
+
+    size_t skins = s_upgraderCatalog.size();
+    if (prices)
+    {
+        for (const ItemSchema::UnpaintedItem &candidate : schema.UnpaintedItems())
+        {
+            const LootListItem &item = candidate.item;
+            std::string_view name = englishText(candidate.nameToken);
+            if (name.empty())
+            {
+                continue;
+            }
+            uint32_t kind = item.type == LootListItemMusicKit ? 2 : item.type == LootListItemSticker ? 3
+                : item.type == LootListItemPatch ? 4 : item.type == LootListItemSpray ? 5 : item.type == LootListItemKeychain ? 6
+                : item.itemInfo->m_itemClass == "supply_crate" ? 1 : item.itemInfo->m_name.starts_with("customplayer_") ? 7 : 8;
+            std::string marketName = item.kitDefIndex
+                ? std::format("{} | {}", englishText(schema.ItemNameToken(item.itemInfo->m_defIndex)), name) : std::string{ name };
+            // Colored graffiti have a separate market price per tint; multicolor ones have no suffix.
+            uint32_t lastTint = kind == 5 ? FromEnum(GraffitiTint::Max) : 0;
+            for (uint32_t tint = 0; tint <= lastTint; tint++)
+            {
+                UpgradeTarget target{ FromEnum(item.itemInfo->m_defIndex), item.kitDefIndex,
+                    (std::max)(1u, Inventory::UpgradeTier(item.rarity, item.quality)) };
+                target.kind = kind;
+                target.tint = tint;
+                std::string fullName = tint ? std::format("{} ({})", marketName, englishText(std::format("Attrib_SprayTintValue_{}", tint)))
+                    : marketName;
+                target.price[0] = prices->Find(fullName);
+                if (kind == 2)
+                {
+                    target.statTrak[0] = prices->Find("StatTrak\xE2\x84\xA2 " + fullName);
+                }
+                if (!target.price[0] && !target.statTrak[0])
+                {
+                    continue;
+                }
+                s_upgraderIndex[{ target.defIndex, target.paintKit, tint }] = s_upgraderCatalog.size();
+                s_upgraderCatalog.push_back(target);
+            }
+        }
     }
 
     if (prices)
     {
-        Platform::Print("Upgrader: {} skins, {} of {} wears have a price ({} skins without an English name)\n",
-            s_upgraderCatalog.size(), found, wears, unnamed);
+        Platform::Print("Upgrader: {} skins, {} of {} wears have a price ({} skins without an English name), {} other market items\n",
+            skins, found, wears, unnamed, s_upgraderCatalog.size() - skins);
     }
     return s_upgraderCatalog.size();
 }
@@ -1038,19 +1080,45 @@ size_t BuildUpgraderCatalog(const SkinPrices::PriceList *prices)
 uint64_t UpgraderItemPrice(const Item &item)
 {
     uint32_t paintKit = static_cast<uint32_t>(item.GetAttributeValue<float>(AttributeDefIndex::TexturePrefab));
-    auto it = s_upgraderIndex.find((static_cast<uint64_t>(FromEnum(item.DefIndex())) << 32) | paintKit);
-    if (!paintKit || it == s_upgraderIndex.end())
+    uint32_t tint = 0;
+    if (item.DefIndex() == ItemDefIndex::MusicKit)
+    {
+        paintKit = item.GetAttributeValue<uint32_t>(AttributeDefIndex::MusicId);
+    }
+    else if (item.DefIndex() == ItemDefIndex::Sticker || item.DefIndex() == ItemDefIndex::Patch || item.DefIndex() == ItemDefIndex::Spray)
+    {
+        paintKit = item.GetAttributeValue<uint32_t>(AttributeDefIndex::StickerId0);
+        tint = item.DefIndex() == ItemDefIndex::Spray ? item.GetAttributeValue<uint32_t>(AttributeDefIndex::SprayTintId) : 0;
+    }
+    else if (item.DefIndex() == ItemDefIndex::Keychain)
+    {
+        // Sticker Slabs and souvenir highlights need their own market identity, not the plain charm.
+        if (item.HasAttribute(AttributeDefIndex::KeychainSticker0) || item.HasAttribute(AttributeDefIndex::KeychainHighlight0))
+        {
+            return 0;
+        }
+        paintKit = item.GetAttributeValue<uint32_t>(AttributeDefIndex::KeychainId0);
+    }
+    if (item.HasAttribute(AttributeDefIndex::IsRental) || item.HasAttribute(AttributeDefIndex::ExpirationDate)
+        || item.HasAttribute(AttributeDefIndex::CasketIdLow) || item.HasAttribute(AttributeDefIndex::CasketIdHigh)
+        || item.HasAttribute(AttributeDefIndex::FreeRewardStatus)
+        || item.GetDesc().quality == Quality::Volatile || item.GetAttributeValue<uint32_t>(ToEnum<AttributeDefIndex>(2)))
+    {
+        return 0;
+    }
+    auto it = s_upgraderIndex.find({ FromEnum(item.DefIndex()), paintKit, tint });
+    if (it == s_upgraderIndex.end())
     {
         return 0;
     }
 
     const UpgradeTarget &target = s_upgraderCatalog[it->second];
-    int wear = SkinPrices::WearOf(item.GetAttributeValue<float>(AttributeDefIndex::TextureWear));
+    int wear = target.kind ? 0 : SkinPrices::WearOf(item.GetAttributeValue<float>(AttributeDefIndex::TextureWear));
     if (item.HasAttribute(AttributeDefIndex::KillEater))
     {
         return target.statTrak[wear];
     }
-    if (item.GetDesc().quality == Quality::Tournament)
+    if (!target.kind && item.GetDesc().quality == Quality::Tournament)
     {
         return target.souvenir[wear];
     }
@@ -1062,19 +1130,18 @@ uint64_t UpgraderItemPrice(const Item &item)
 // game's inventory scripts through its panorama.txt, the catalog comes in as @csforge:upgrader_catalog@.
 // The window sends the choice as SetItemAttributeValueAsync (k_EMsgGCModifyItemAttribute, any
 // stored_as_integer attribute passes): "upgrade threshold" = target index + 1 on every deposit, then
-// "upgrade level" = deposit count. That, the catalog's layout (def, paint kit, tier, 5 plain, 5
-// StatTrak, 5 souvenir prices) and the index * 16 + wear * 2 + StatTrak target number are version 1
-// of what the mod "needs" ("upgrader 1"): change any of it and the number goes up.
-constexpr int UpgraderVersion = 1;
+// "upgrade level" = deposit count. Version 2 adds item kind and graffiti tint to the catalog,
+// and uses kit IDs for non-skins. The target number stays index * 16 + wear * 2 + StatTrak + 1.
+constexpr int UpgraderVersion = 2;
 
-// the catalog as the window reads it: def, paint kit, tier, then 15 prices, per skin
+// the catalog as the window reads it: def, kit, tier, kind, tint, then 15 prices, per item
 static std::string UpgraderCatalogText()
 {
     std::string catalog;
     catalog.reserve(s_upgraderCatalog.size() * 80);
     for (const UpgradeTarget &target : s_upgraderCatalog)
     {
-        catalog += std::format("{},{},{},", target.defIndex, target.paintKit, target.tier);
+        catalog += std::format("{},{},{},{},{},", target.defIndex, target.paintKit, target.tier, target.kind, target.tint);
         for (const auto *prices : { &target.price, &target.statTrak, &target.souvenir })
         {
             for (uint64_t price : *prices)
