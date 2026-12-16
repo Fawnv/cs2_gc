@@ -9,23 +9,23 @@ if (TARGET MbedTLS::mbedcrypto)
 endif()
 
 find_path(MBEDTLS_INCLUDE_DIR
-    NAMES mbedtls/version.h mbedtls/ssl.h mbedtls/pk.h
-    PATHS /usr/include /usr/include/mbedtls3 /usr/local/include
+    NAMES mbedtls/entropy.h mbedtls/pk.h mbedtls/version.h mbedtls/ssl.h
+    PATHS /usr/include/mbedtls3 /usr/include /usr/local/include
 )
 
 find_library(MBEDCRYPTO_LIBRARY
     NAMES mbedcrypto
-    PATHS /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/local/lib
+    PATHS /usr/lib/mbedtls3 /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/local/lib
 )
 
 find_library(MBEDX509_LIBRARY
     NAMES mbedx509
-    PATHS /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/local/lib
+    PATHS /usr/lib/mbedtls3 /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/local/lib
 )
 
 find_library(MBEDTLS_LIBRARY
     NAMES mbedtls
-    PATHS /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/local/lib
+    PATHS /usr/lib/mbedtls3 /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/local/lib
 )
 
 include(FindPackageHandleStandardArgs)
