@@ -27,6 +27,7 @@ import re
 import shutil
 import sys
 import threading
+import types
 import urllib.parse
 import uuid
 import webbrowser
@@ -121,25 +122,34 @@ class ModelInfo:
                 + normal.astype("<f4").tobytes() + self.uv.astype("<f4").tobytes()
                 + self.triangles.astype("<u4").tobytes())
 
-    def with_material(self, material):
+    def with_material(self, material, name=None):
         """The model pointing at another material: every draw call's material string in each MDAT and
         the RERL references. A gun has several (the legacy body, the high-detail body, the sticker
         gaps) and they can sit in different MDAT blocks: all of them move to the new material, so the
-        weapon draws in one look."""
+        weapon draws in one look.
+
+        `name` is the path the file is stored at. The model's own m_name has to agree with it, or the
+        client resolves the file under a name it doesn't have and drops the model."""
         if not self.materials:
             raise ValueError("the model has no material to swap")
         old_materials = self.materials
-        if all(m == material for m in old_materials):
+        if not name and all(m == material for m in old_materials):
             return self.blob
         res = s2.Resource.parse(self.blob)
+        replaced = 0
         for index, (fourcc, data) in enumerate(res.blocks):
-            if fourcc != "MDAT":
+            if fourcc not in ("MDAT", "DATA"):
                 continue
             kv = s2.KV3(data)
-            hits = [old for old in old_materials if old in kv.strings]
-            if hits:
-                kv.replace_strings({old: material for old in hits})
-                res.blocks[index] = ("MDAT", kv.build())
+            swaps = {old: material for old in old_materials if old in kv.strings}
+            if name and fourcc == "DATA":  # the model's own m_name lives here
+                current = str(kv.decode().get("m_name") or "")
+                if current and current != name:
+                    swaps[current] = name
+            replaced += kv.replace_strings(swaps)
+            res.blocks[index] = (fourcc, kv.build())
+        if not replaced:
+            raise ValueError("the model's materials can't be swapped on their own")
         # some materials live only in RERL (a gun's high-detail material is referenced, not named in
         # the block we can rewrite), so every reference is pointed at the new one as well
         refs = [material if p in old_materials else p for _, p in s2.read_rerl(res.block("RERL"))]
@@ -148,6 +158,10 @@ class ModelInfo:
         draws = s2.Model(blob).draws
         if not draws or any(d["material"] != material for d in draws):
             raise ValueError("the model with the new material didn't come out right")
+        if name:
+            swapped = s2.KV3(s2.Resource.parse(blob).block("DATA")).decode().get("m_name")
+            if swapped != name:
+                raise ValueError("the model's own name didn't come out right")
         return blob
 
     def drawn(self, rgba, icon_rgba=None):
@@ -372,6 +386,43 @@ class WeaponEditor:
             raise ValueError(f"{material}: no color texture")
         return self.game.texture(params["g_tColor"]).image(0)
 
+    # -- projection onto the sides of a gun --
+
+    def donor_weapon(self, donor):
+        """The base as make_skin_mod's Weapon: its composite inputs (the position map, the color a
+        picture is laid over) and its inventory icon."""
+        return self.cached(("weapon", donor.key), lambda: self._donor_weapon(donor))
+
+    def _donor_weapon(self, donor):
+        weapon = self.game.weapons().get(donor.name[len("weapon_"):])
+        if weapon is None:
+            raise ValueError(f"{donor.name} has no paint layout: a picture can't be projected on it")
+        return weapon
+
+    def supports_side(self, donor):
+        try:
+            self.donor_weapon(donor).image("g_tPosition", 0)
+            return True
+        except (ValueError, KeyError, OSError):
+            return False
+
+    def side_texture(self, donor, picture, size=1024, fit="contain"):
+        """The picture laid on both sides of the base weapon over its own colors, as the texture the
+        model's uv layout expects. A gun's layout is dozens of islands, so a whole picture drawn
+        straight on it comes out as noise; this goes through the base's position map instead."""
+        weapon = self.donor_weapon(donor)
+        frame = self.cached(("frame", donor.key), lambda: self._frame(donor, weapon))
+        base = weapon.image("g_tColor", size)
+        args = types.SimpleNamespace(mirror=True, fit=fit, zoom=1.0, offset=(0.0, 0.0))
+        rgb = msm.side_texture(frame, base, picture, args)
+        alpha = np.full(rgb.shape[:2], 255, np.uint8)
+        return np.dstack([rgb, alpha])
+
+    def _frame(self, donor, weapon):
+        pos = weapon.image("g_tPosition", 0)
+        icon = weapon.base_icon()
+        return msm.Frame(pos, icon.image(0) if icon else None, weapon.knife)
+
     def base_icon(self, donor):
         path = msm.ICON_BASE.format(weapon=donor.name)
         return self.game.texture(path).image(0) if path in self.game.entries else None
@@ -416,7 +467,8 @@ class WeaponEditor:
                 self.drafts.pop(next(iter(self.drafts)))
             draft = {"id": uuid.uuid4().hex, "donor": donor.key, "model": model,
                      "model_blob": model.blob if model else None, "texture": texture, "record": record,
-                     "icon": None, "source": None, "importSize": self.import_size}
+                     "icon": None, "source": None, "importSize": self.import_size,
+                     "projection": "uv", "fit": "contain"}
             self.drafts[draft["id"]] = draft
         return self.draft_info(draft)
 
@@ -453,8 +505,21 @@ class WeaponEditor:
                 img = Image.open(io.BytesIO(_decode(body["texture"])))
                 img.load()
                 draft["texture"] = np.asarray(img.convert("RGBA"))
+        if body.get("projection") is not None:
+            draft["projection"] = self._projection(str(body["projection"]), draft)
+        if body.get("fit") is not None:
+            draft["fit"] = str(body["fit"]) if str(body["fit"]) in ("contain", "cover", "stretch") else "contain"
         draft["icon"] = None
         return self.draft_info(draft)
+
+    def _projection(self, name, draft):
+        """'uv' (the picture is the texture, as it is) or 'side' (the picture goes on both sides of
+        the weapon through the base's position map, for a weapon whose uv layout is a gun's)."""
+        if name not in ("uv", "side"):
+            raise ValueError("bad texture mode")
+        if name == "side" and not self.supports_side(self.donor(draft["donor"])):
+            raise ValueError("this base has no paint layout a picture can be projected on")
+        return name
 
     def import_model(self, name, raw, donor, size=None):
         """An uploaded model as ModelInfo, and a flag: True when it was converted from .obj / .glb /
@@ -532,7 +597,9 @@ class WeaponEditor:
         return {"id": draft["id"], "donor": draft["donor"], "bones": bones, "compatible": compatible,
                 "hasModel": draft["model"] is not None, "hasTexture": draft["texture"] is not None,
                 "imported": draft.get("source") is not None, "importSize": draft.get("importSize"),
-                "category": donor.category, "record": draft["record"]}
+                "projection": draft.get("projection", "uv"), "fit": draft.get("fit", "contain"),
+                "sideSupported": self.supports_side(donor), "category": donor.category,
+                "record": draft["record"]}
 
     def draft_model(self, draft):
         return draft["model"] or self.donor(draft["donor"]).model_info(self.game)
@@ -576,6 +643,10 @@ class WeaponEditor:
         if rarity not in RARITIES:
             raise ValueError("bad rarity")
         texture = self.draft_texture(draft)
+        if draft.get("projection") == "side":
+            # a gun's uv layout is islands: a whole picture drawn on it is noise, so it goes through
+            # the base's position map instead
+            texture = self.side_texture(donor, texture, int(body.get("size", 2048)), draft.get("fit", "contain"))
         stats = self.stats(body, donor)
         log = []
         with self.lock:
@@ -603,14 +674,14 @@ class WeaponEditor:
         folder = "weapons/models/custom/" + slug
         model_path = f"{folder}/{weapon_name}.vmdl"
         color_path = f"{folder}/materials/{slug}_color.vtex"
-        material_path = f"{folder}/materials/{slug}.vcompmat"
+        material_path = f"{folder}/materials/{slug}.vmat"
         old = self.weapons.get(slug)
         used = {int(k) for k in self.game.items_game.get("items", {}) if k.isdigit()}
         used |= _other_defs(self.data, self.mod.dir) | {w["defIndex"] for s, w in self.weapons.items() if s != slug}
         def_index = old["defIndex"] if old else next(i for i in range(FIRST_DEF, 65535) if i not in used)
         files = []
 
-        self.write(model_path + "_c", model.with_material(material_path))
+        self.write(model_path + "_c", model.with_material(material_path, model_path))
         files.append(model_path + "_c")
 
         size = int(body.get("size", 2048))

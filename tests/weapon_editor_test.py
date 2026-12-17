@@ -102,6 +102,23 @@ class WeaponEditorTest(unittest.TestCase):
         expected["weapon_knife_karambit"]["m_nDamage"] = 123
         self.assertEqual(json.loads(json.dumps(again)), expected)
 
+    def test_kv3_header_sizes_are_updated(self):
+        """h[5] in a KV3 v5 header is the size of the type stream at the end of buffer 1. A block that
+        grew but kept the old number made the client read types past the end of the buffer (a crash
+        when the weapon was equipped), and our own decoder can't see it: it reads by buffer length."""
+        _, entries = self.editor.script()
+        kv = s2.KV3(self.editor.script()[0].block("DATA"))
+        root = kv.nodes()
+        root.get("weapon_ak47").get("m_nDamage").set(77)
+        block = kv.encode(root)
+        back = s2.KV3(block)
+        tail = back.buffers[1]
+        ints_at = s2._align(4 * back.h[22] + back.h[17], back.h[19], 4)
+        doubles_at = s2._align(ints_at + 4 * back.h[19], back.h[20], 8)
+        types_len = len(tail) - (doubles_at + 8 * back.h[20]) - 4  # minus the trailer
+        self.assertEqual(back.h[5], types_len)
+        self.assertGreater(back.h[5], 0)
+
     def test_bad_uploads(self):
         draft = self.editor.new_draft({"donor": "weapon_knife_karambit"})
         with self.assertRaises(ValueError):
@@ -283,6 +300,23 @@ class WeaponEditorTest(unittest.TestCase):
         self.assertEqual(item["item_quality"], "normal")
         self.editor.remove("custom_ak")
 
+    def test_model_names_itself(self):
+        """The model file has to carry the path it is stored at: a model whose own m_name is the
+        donor's is a model the client resolves under a name it doesn't have. Its material is a `.vmat`
+        like every material a model refers to (a `.vcompmat` is a paint kit, not a model material)."""
+        draft = self.editor.new_draft({"donor": "weapon_knife_karambit"})
+        self.editor.update_draft({"id": draft["id"], "model": self._obj_url(), "modelName": "k.obj"})
+        result = self.editor.build({"draft": draft["id"], "name": "Names", "slug": "names",
+                                    "size": 512})
+        record = self.editor.weapons["names"]
+        self.assertTrue(record["material"].endswith(".vmat"), record["material"])
+        with open(self.mod_path("files", *(record["model"] + "_c").split("/")), "rb") as f:
+            blob = f.read()
+        self.assertEqual(s2.KV3(s2.Resource.parse(blob).block("DATA")).decode()["m_name"], record["model"])
+        for draw in s2.Model(blob).draws:
+            self.assertEqual(draw["material"], record["material"])
+        self.editor.remove("names")
+
     def test_single_cycle_time_guns(self):
         """An AK has one cycle time (a number), a knife a pair: both have to be written back."""
         donor = self.editor.donor("weapon_ak47")
@@ -378,6 +412,45 @@ class WeaponEditorTest(unittest.TestCase):
             self.editor.build({"draft": draft["id"], "name": "x", "slug": "Bad Slug!", "size": 512})
         with self.assertRaises(ValueError):
             self.editor.build({"draft": draft["id"], "name": "x", "slug": "weapon_knife_karambit", "size": 512})
+
+    def test_side_projection(self):
+        """A gun's uv layout is islands, so a whole picture drawn on it is noise: the editor can lay
+        the picture on both sides of the weapon through the base's position map instead."""
+        donor = self.editor.donor("weapon_ak47")
+        self.assertTrue(self.editor.supports_side(donor))
+        picture = np.zeros((128, 256, 4), np.uint8)
+        picture[..., 0] = 210
+        picture[..., 3] = 255
+        texture = self.editor.side_texture(donor, picture, 512)
+        self.assertEqual(texture.shape, (512, 512, 4))
+        self.assertEqual(int(texture[..., 3].min()), 255)
+        # the picture has to reach a good part of the layout, not a single corner
+        self.assertGreater(float((texture[..., 0] > 120).mean()), 0.3)
+
+    def test_side_projection_builds(self):
+        import base64
+        picture = np.zeros((64, 128, 4), np.uint8)
+        picture[..., 1] = 200
+        picture[..., 3] = 255
+        out = io.BytesIO()
+        Image.fromarray(picture, "RGBA").save(out, "PNG")
+        url = "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+        draft = self.editor.new_draft({"donor": "weapon_ak47"})
+        updated = self.editor.update_draft({"id": draft["id"], "texture": url, "projection": "side",
+                                            "fit": "cover"})
+        self.assertEqual(updated["projection"], "side")
+        result = self.editor.build({"draft": draft["id"], "name": "Side", "slug": "side_build", "size": 512})
+        self.assertEqual(result["weaponName"], "weapon_side_build")
+        record = self.editor.weapons["side_build"]
+        with open(self.mod_path("files", *(record["texture"] + "_c").split("/")), "rb") as f:
+            texture = s2.Texture(f.read()).image(0)
+        self.assertGreater(float((texture[..., 1] > 120).mean()), 0.3)
+        self.editor.remove("side_build")
+
+    def test_bad_projection(self):
+        draft = self.editor.new_draft({"donor": "weapon_ak47"})
+        with self.assertRaises(ValueError):
+            self.editor.update_draft({"id": draft["id"], "projection": "nonsense"})
 
     def test_remove(self):
         before = set(self.editor.weapons)

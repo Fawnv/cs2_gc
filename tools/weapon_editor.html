@@ -220,6 +220,22 @@
         </div>
         <div class="sub" data-t="texHint"></div>
       </div>
+      <div class="field">
+        <label data-t="texMode"></label>
+        <select id="f-projection">
+          <option value="uv" data-t="texModeUv"></option>
+          <option value="side" data-t="texModeSide"></option>
+        </select>
+        <div class="sub" id="tex-mode-hint" data-t="texModeHint"></div>
+      </div>
+      <div class="field" id="row-fit" hidden>
+        <label for="f-fit" data-t="fit"></label>
+        <select id="f-fit">
+          <option value="contain" data-t="fitContain"></option>
+          <option value="cover" data-t="fitCover"></option>
+          <option value="stretch" data-t="fitStretch"></option>
+        </select>
+      </div>
       <input type="file" id="file-model" accept=".vmdl_c,.vmdl,.obj,.glb,.gltf" hidden>
       <input type="file" id="file-tex" accept="image/*" hidden>
     </div>
@@ -396,6 +412,12 @@ function updateFileLabels() {
   const m = $('#st-model'), tx = $('#st-tex');
   const dm = donorInfo(state.donorKey);
   $('#row-size').hidden = !(state.draft && state.draft.imported);
+  const projection = (state.draft && state.draft.projection) || 'uv';
+  $('#f-projection').value = projection;
+  $('#row-fit').hidden = projection !== 'side';
+  $('#f-projection').querySelector('option[value="side"]').disabled =
+    !!state.draft && state.draft.sideSupported === false;
+  $('#tex-mode-hint').textContent = projection === 'side' ? t('texModeSideHint') : t('texModeUvHint');
   if (!state.draft) {
     m.textContent = t('modelBase'); m.classList.remove('set');
     tx.textContent = t('texBase'); tx.classList.remove('set');
@@ -925,6 +947,8 @@ async function buildWeapon() {
       range: Number($('#s-range').value),
       addItem: $('#f-add').checked,
       size: 2048,
+      projection: state.draft ? state.draft.projection : 'uv',
+      fit: $('#f-fit').value,
     };
     const res = await postJson('/api/build', body);
     await refreshInfo(true);
@@ -956,6 +980,30 @@ function bindEvents() {
   $('#btn-tex').onclick = () => $('#file-tex').click();
   $('#file-tex').onchange = (e) => uploadTexture(e.target.files[0]);
   $('#btn-tex-clear').onclick = () => clearTexture();
+  $('#f-projection').onchange = async () => {
+    const wanted = $('#f-projection').value;
+    $('#row-fit').hidden = wanted !== 'side';
+    $('#tex-mode-hint').textContent = wanted === 'side' ? t('texModeSideHint') : t('texModeUvHint');
+    setStatus(t('loading'));
+    try {
+      const d = await updateDraft({ projection: wanted });
+      state.draft = d;
+      setStatus('');
+      updateFileLabels();
+    } catch (err) {
+      setStatus(t('logError', { error: err.message }), true);
+      $('#f-projection').value = (state.draft && state.draft.projection) || 'uv';
+      updateFileLabels();
+    }
+  };
+  $('#f-fit').onchange = async () => {
+    try {
+      await updateDraft({ fit: $('#f-fit').value });
+      updateFileLabels();
+    } catch (err) {
+      setStatus(t('logError', { error: err.message }), true);
+    }
+  };
   $('#f-size').onchange = async () => {
     if (!state.draft || !state.draft.imported) return;
     setStatus(t('loading'));

@@ -485,6 +485,11 @@ class KV3:
             raw1 += w.types + KV3_TRAILER
             h[2], h[3], h[4] = aux_n1, aux_n4, aux_n8
             h[17], h[19], h[20] = n1, n4, n8
+            # h[5] is the size of the type stream at the end of buffer 1 (the game's own
+            # scripts/weapons.vdata_c has 9082 there and exactly 9082 bytes of types). encode() used
+            # to leave it stale, so a block that grew declared the old size and the client read types
+            # past the end of the buffer.
+            h[5] = len(w.types)
             h[22] = w.objects
             h[13], h[15] = len(raw0), len(raw1)
             self.buffers = [bytes(raw0), bytes(raw1)]
