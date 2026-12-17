@@ -139,6 +139,8 @@ Needs `pip install numpy pillow` for the skin, sticker and case tools and the sk
 | `tools/make_bot_mod.py` | sets the bot difficulty per game mode (the game has no menu for it) |
 | `tools/make_case_mod.py` | a keyless case of your skins: loot lists by rarity, a collection, knives as the rare special item. Also in the skin editor's "My skins" |
 | `tools/make_sticker_mod.py` | a sticker from any picture: paper, holo, glitter, foil or gold (`--finish`; `--mask` limits holo and glitter to the white of a mask), with its inventory icon. Also the skin editor's "Stickers" window: pick, drop or paste a picture, pick the finish, build. The finishes are switches of the game's sticker shader, so each starts from a game sticker that has it and gets textures made from your picture |
+| `tools/weapon_editor.py` | a custom knife from a compiled `.vmdl_c` model or an `.obj` / `.glb` / `.gltf`, and a texture, borrowing a game knife's animations and numbers |
+| `tools/weapon_model.py` | turns an `.obj` / `.glb` / `.gltf` into the compiled weapon model the editor uses (also its own command line) |
 | `tools/pack_mod.py` | packs a mod into a `.zip` the Mods tab installs |
 | `tools/renumber_mod.py` | gives a mod free ids where the game or an earlier mod has its ids (`--move-items` moves the inventory's items too) |
 
@@ -158,6 +160,24 @@ python tools\make_music_mod.py --cs2 "C:\Program Files (x86)\Steam\steamapps\com
 python tools\make_sound_mod.py --cs2 "..." --data release\cs2_gc --audio shot.mp3 --sound "sounds/weapons/ak47/ak47_0*" --length 0.6
 python tools\make_bot_mod.py --cs2 "..." --data release\cs2_gc --difficulty expert
 ```
+
+### A weapon of your own (Weapon Editor)
+
+`tools\weapon_editor.py` builds a custom weapon - a knife, a pistol, a rifle, an AWP: your own model and texture, and the numbers of the weapon, while the animations come from a weapon the game already has. A local server on 127.0.0.1:13003; CS2 is found through Steam (or `--cs2`), the data folder is `release\cs2_gc` (`--data`). Needs `numpy` and `pillow`.
+
+```bat
+python tools\weapon_editor.py
+```
+
+- **The base.** In `scripts\weapons.vdata_c` every weapon has its own entry: the class, the skeleton (`m_szAnimSkeleton`), the animation graph, the sounds, the loadout slot and the numbers. The editor takes any of the game's 62 bases - rifles, SMGs, pistols, knives, grenades, the C4 - and copies its entry, putting your model into the copy. The list is grouped by category.
+- **Model.** A `.vmdl_c` (a model compiled by the game or the Workshop Tools) is accepted, and without the Workshop Tools `.obj`, `.glb` or `.gltf`: they are rebuilt into a `.vmdl_c` on the base's skeleton (`tools\weapon_model.py`). The length comes from the base (a knife about 9, an AK about 38, an AWP about 54) and is edited in the "Model length" field. Without a file the base weapon's model is used.
+- **Animation set.** An uploaded `.vmdl_c` must name its bones like the base - after a model is uploaded the list of bases shrinks to the compatible ones, and a build with other bones is refused. An imported `.obj`/`.glb` is baked on the chosen base's skeleton right away, so every base stays available and switching the base rebuilds the model.
+- **Texture.** A PNG/JPG goes on the model's uv layout and is encoded into `.vtex_c`; the material is a copy of the base's material with `g_tColor` swapped. A `.glb`/`.gltf` brings its base colour picture along, which fills the texture box. Without a file the base's own texture stays.
+- **What the weapon does.** Damage, kill award, headshot multiplier, range and the attack time are changed in the `scripts\weapons.vdata_c` entry; the rest of the behaviour (sounds, slot, animations, type) comes from the base. A rifle's `m_flCycleTime` is one number, a knife's a pair (light and heavy attack); the editor writes whichever the base's entry has.
+- **Build.** "Build the weapon" writes into the `mods\weapons` mod (item ids from 45000): `items_game.txt` with the new item (id, name, rarity, icon, model, team), `localization.txt`, the model, the material, the texture, a 512×384 icon, `weapons.vdata_c` and `weapons.json` that all of it is rebuilt from. A knife uses the `melee_unusual` prefab, everything else the base's own prefab, so the class, the loadout slot and the sounds are inherited. The icon is drawn from the model with its texture and placed where the base's icon has it. "Put into the inventory" adds the item when the game is closed.
+- **"My weapons"** opens a built weapon back into the form (its model and texture are kept in `mods\weapons\sources\`) and deletes ones you don't need together with their files. The page's texts are in `tools\weapon_editor_text.js`.
+- **Formats** (from the game's own files, see `tools\source2.py` and `tools\weapon_model.py`). A knife vertex is 24 bytes, a gun's 28: position (3 floats), uv (2 signed 16-bit fractions), a second uv (half float, guns only), normal (10+10 bits of an octahedron in a uint32, `pack_normals` / `unpack_normals`) and bone indices (4 bytes). The layout is read from the base model itself, the geometry goes into its `MVTX` / `MIDX` blocks, the counts and the material into `MDAT` / `CTRL`. A gun has two embedded meshes (`body_legacy` and `body_hd`); both are filled, and the extra draw calls (the sticker gaps) are emptied. A converted model rides the base's first bone: a custom mesh has no weights, and the game's weapons likewise put a whole part on one bone.
+- **Not tested in the game.** Whether the client accepts a new item and shows its own model with borrowed animations is the first thing to check by running the game; `scripts\weapons.vdata_c`, `items_game.txt` and the built model are read back by our own tools and by the offline tests (`tests\weapon_editor_test.py`).
 
 ### Built-in interface fixes
 

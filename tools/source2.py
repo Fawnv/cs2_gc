@@ -13,7 +13,10 @@ import numpy as np
 RESOURCE_HEADER_VERSION = 12
 KV3_MAGIC = b"3VK"
 KV3_TRAILER = b"\x00\xdd\xee\xff"
-LZ4_FRAME = 0x4000
+# The game splits KV3 data into 16 KB LZ4 frames, but scripts/weapons.vdata_c holds one 32 KB block, so
+# a single block can be bigger. Only used as a sanity ceiling now (it used to reject anything over 16 KB,
+# which made weapons.vdata_c unreadable).
+LZ4_FRAME = 64 * 1024 * 1024
 ID_SEED = 0xEDABCDEF
 
 
@@ -995,6 +998,23 @@ def unpack_normals(packed):
     x, y = np.where(lower, (1 - np.abs(y)) * sx, x), np.where(lower, (1 - np.abs(x)) * sy, y)
     n = np.stack([x, y, z], -1)
     return n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
+
+
+def pack_normals(n):
+    """The inverse of unpack_normals: unit normals -> CompressedTangentFrame R32_UINT. The tangent is
+    (1, 0, 0): the models we write are flat translucent geometry, the game's shader uses the normal."""
+    n = np.asarray(n, np.float64)
+    n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
+    total = np.abs(n).sum(-1)
+    u, v = n[..., 0] / total, n[..., 1] / total
+    lower = n[..., 2] < 0
+    # sign(0) must stay +: the octahedral map folds both halves of a zero through +1, not -1
+    x = np.where(lower, (1 - np.abs(v)) * np.where(u >= 0, 1.0, -1.0), u)
+    y = np.where(lower, (1 - np.abs(u)) * np.where(v >= 0, 1.0, -1.0), v)
+    xi = np.clip(np.rint((x + 1) / 2 * 1023), 0, 1023).astype(np.uint32)
+    yi = np.clip(np.rint((y + 1) / 2 * 1023), 0, 1023).astype(np.uint32)
+    # bits 0..11: tangent angle (0) and its sign; 12..21 x, 22..31 y, as unpack_normals reads them
+    return (xi << 12) | (yi << 22)
 
 
 # vertex formats (DXGI) the weapon models use, as (numpy type, components, scale)

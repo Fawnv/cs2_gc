@@ -186,10 +186,12 @@ def cs2_running():
     itself), and it keeps the inventory in memory and writes it over inventory.txt. Steam's own cs2.exe
     doesn't count: it reads neither the inventory nor the mods."""
     try:
-        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+        # a non-ASCII process name in the task list used to kill the decoding of the whole output
+        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                             errors="replace").stdout
     except OSError:
         return False
-    return any(line.split(",")[0].strip('"').lower() == "cs2_gc.exe" for line in out.splitlines())
+    return any(line.split(",")[0].strip('"').lower() == "cs2_gc.exe" for line in (out or "").splitlines())
 
 
 def add_inventory_item(inventory_path, def_index, quality, rarity, attributes, backup_suffix, equips=()):

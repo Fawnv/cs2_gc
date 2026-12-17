@@ -1,0 +1,1031 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weapon Editor</title>
+<script src="/text.js"></script>
+<style>
+  :root {
+    --bg: #121419; --panel: #1b1e24; --panel2: #22262e; --line: #2b303a; --text: #e6e8eb; --muted: #8b919c;
+    --accent: #f0a32a; --accent-dim: rgba(240, 163, 42, 0.14); --danger: #e5534b; --ok: #4cc38a; --field: #101216;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; grid-template-rows: auto 1fr; background: var(--bg); color: var(--text);
+    font: 13px/1.45 "Segoe UI", system-ui, sans-serif; overflow: hidden;
+  }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button {
+    background: #292e37; border: 1px solid #3a404c; border-radius: 6px; padding: 6px 11px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+  }
+  button:hover { background: #333944; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: var(--accent); color: #1b1407; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); }
+  button.ghost { background: transparent; border-color: transparent; color: var(--muted); padding: 3px 6px; }
+  button.ghost:hover { color: var(--text); background: #2a2f38; }
+  button.danger { color: var(--danger); }
+  button.small { padding: 3px 8px; font-size: 12px; }
+  select, input[type=text], input[type=number], textarea {
+    background: var(--field); border: 1px solid #3a404c; border-radius: 6px; padding: 5px 8px; min-width: 0; width: 100%;
+  }
+  textarea { resize: vertical; min-height: 54px; }
+  select:focus, input:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  input[type=number] { font-variant-numeric: tabular-nums; }
+  label.check { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+
+  header.top {
+    display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  #btn-mine { display: none; }
+  .brand { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; }
+  .brand .logo { width: 20px; height: 20px; border-radius: 5px; background: linear-gradient(135deg, var(--accent), #e5534b); }
+  .brand .ver { font-size: 11px; font-weight: 600; color: var(--accent); background: var(--accent-dim); border-radius: 4px; padding: 1px 5px; }
+  .tagline { color: var(--muted); }
+  .spacer { flex: 1; }
+
+  main#work { display: grid; grid-template-columns: 230px minmax(0, 1fr) 360px; min-height: 0; }
+
+  aside#mine { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  aside#mine .scrim { display: none; }
+  .side-head { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .side-head h3 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 600; }
+  .weapons { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .none { color: var(--muted); text-align: center; padding: 22px 8px; font-size: 12px; }
+  .wcard {
+    display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: center; padding: 6px;
+    background: var(--panel2); border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+  }
+  .wcard:hover { border-color: #3a404c; }
+  .wcard.active { border-color: var(--accent); background: #2c2a22; }
+  .wcard img { width: 64px; height: 48px; object-fit: contain; background: #15181d; border-radius: 5px; }
+  .wcard .wname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wcard .wmeta { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wcard .wrow { display: flex; gap: 2px; margin-top: 2px; }
+
+  section#preview { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: radial-gradient(ellipse at 50% 42%, #262b35 0%, #171a20 55%, #111318 100%); }
+  .preview-head {
+    position: relative; z-index: 2; height: 40px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px;
+    background: rgba(27, 30, 36, 0.86); border-bottom: 1px solid var(--line);
+  }
+  .preview-head .title { font-weight: 600; }
+  .preview-head .info { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .stage { position: relative; flex: 1; min-height: 0; touch-action: none; cursor: grab; }
+  .stage.dragging { cursor: grabbing; }
+  canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .stage .empty-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); pointer-events: none; }
+  .stage .hint { position: absolute; left: 12px; bottom: 10px; color: var(--muted); font-size: 12px; pointer-events: none; opacity: 0.8; }
+  .icon-card {
+    position: absolute; right: 12px; bottom: 12px; z-index: 2; background: rgba(20, 23, 28, 0.9); border: 1px solid var(--line);
+    border-radius: 9px; padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none;
+  }
+  .icon-card .cap { color: var(--muted); font-size: 11px; }
+  .icon-card img { width: 154px; height: 116px; object-fit: contain; background: #14171c; border-radius: 6px; }
+  .logbar {
+    flex: none; max-height: 104px; overflow-y: auto; background: #171a20; border-top: 1px solid var(--line);
+    padding: 7px 12px; font: 12px/1.5 Consolas, ui-monospace, monospace; color: var(--muted); white-space: pre-wrap; user-select: text;
+  }
+  .logbar .ok { color: var(--ok); }
+  .logbar .err { color: var(--danger); }
+
+  aside#form { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; min-height: 0; }
+  .panel { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .panel h3 { margin: 0 0 10px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 600; }
+  .field { margin-bottom: 9px; }
+  .field:last-child { margin-bottom: 0; }
+  .field > label, .cap-row { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  .field .sub { color: var(--muted); font-size: 11px; margin-top: 3px; }
+  .field .err { color: var(--danger); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .file-row { display: flex; align-items: center; gap: 8px; }
+  .file-state { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-state.set { color: var(--text); }
+  .note {
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; color: var(--muted);
+    font-size: 12px; margin-top: 8px; user-select: text;
+  }
+  .note b { color: var(--text); font-weight: 600; }
+  .build-row { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+  .build-row button.primary { padding: 9px 12px; font-size: 14px; }
+  .running { color: var(--accent); font-size: 12px; }
+  .status-line { color: var(--muted); font-size: 12px; min-height: 16px; }
+  .status-line.err { color: var(--danger); }
+  .hidden { display: none !important; }
+
+  @media (max-width: 1180px) {
+    .tagline { display: none; }
+  }
+  @media (max-width: 1000px) {
+    main#work { grid-template-columns: minmax(0, 1fr) 360px; }
+    #btn-mine { display: inline-flex; }
+    aside#mine {
+      position: fixed; left: 0; top: 45px; bottom: 0; width: 250px; z-index: 20;
+      transform: translateX(-102%); transition: transform 0.18s ease; box-shadow: 12px 0 30px rgba(0, 0, 0, 0.45);
+    }
+    body.mine-open aside#mine { transform: none; }
+    aside#mine .scrim { display: none; }
+  }
+  @media (max-width: 760px) {
+    main#work { grid-template-columns: minmax(0, 1fr); grid-template-rows: 44vh 1fr; }
+    aside#form { border-left: 0; border-top: 1px solid var(--line); }
+    .icon-card { display: none; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <button class="small" id="btn-mine" data-t="myWeapons"></button>
+  <div class="brand"><span class="logo"></span><span id="brand">Weapon Editor</span><span class="ver" id="ver">v1</span></div>
+  <span class="tagline" data-t="tagline"></span>
+  <span class="spacer"></span>
+</header>
+
+<main id="work">
+  <aside id="mine">
+    <div class="side-head">
+      <h3 data-t="myWeapons"></h3>
+      <button id="btn-new" data-t="newWeapon"></button>
+    </div>
+    <div class="weapons" id="weapons"></div>
+  </aside>
+
+  <section id="preview">
+    <div class="preview-head">
+      <span class="title" id="pv-title" data-t="preview"></span>
+      <span class="info" id="pv-info"></span>
+      <label class="check" style="margin-left:10px"><input type="checkbox" id="chk-spin" checked><span data-t="spin"></span></label>
+      <button class="small" id="btn-reset" data-t="reset"></button>
+    </div>
+    <div class="stage" id="stage">
+      <canvas id="gl"></canvas>
+      <div class="empty-hint" id="pv-empty" data-t="loading"></div>
+      <div class="hint" data-t="hint"></div>
+      <div class="icon-card">
+        <span class="cap" data-t="iconCard"></span>
+        <img id="pv-icon" alt="">
+      </div>
+    </div>
+    <div class="logbar" id="log"></div>
+  </section>
+
+  <aside id="form">
+    <div class="panel">
+      <h3 data-t="panelItem"></h3>
+      <div class="field">
+        <label for="f-name" data-t="name"></label>
+        <input type="text" id="f-name" maxlength="60" data-tph="namePh" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="f-slug" data-t="slug"></label>
+        <input type="text" id="f-slug" maxlength="40" data-tph="slugPh" autocomplete="off" spellcheck="false">
+        <div class="sub" data-t="slugHint"></div>
+      </div>
+      <div class="field">
+        <label for="f-desc" data-t="description"></label>
+        <textarea id="f-desc" maxlength="300" data-tph="descriptionPh"></textarea>
+      </div>
+      <div class="field">
+        <label for="f-rarity" data-t="rarity"></label>
+        <select id="f-rarity"></select>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3 data-t="panelLook"></h3>
+      <div class="field">
+        <label data-t="modelTitle"></label>
+        <div class="file-row">
+          <span class="file-state" id="st-model"></span>
+          <button class="small" id="btn-model" data-t="chooseFile"></button>
+          <button class="small ghost" id="btn-model-clear" data-t="clear"></button>
+        </div>
+        <div class="sub" data-t="modelHint"></div>
+      </div>
+      <div class="field" id="row-size" hidden>
+        <label for="f-size" data-t="importSize"></label>
+        <input type="number" id="f-size" min="1" max="80" step="0.5" value="9">
+        <div class="sub" data-t="importSizeHint"></div>
+      </div>
+      <div class="field">
+        <label data-t="texTitle"></label>
+        <div class="file-row">
+          <span class="file-state" id="st-tex"></span>
+          <button class="small" id="btn-tex" data-t="chooseFile"></button>
+          <button class="small ghost" id="btn-tex-clear" data-t="clear"></button>
+        </div>
+        <div class="sub" data-t="texHint"></div>
+      </div>
+      <input type="file" id="file-model" accept=".vmdl_c,.vmdl,.obj,.glb,.gltf" hidden>
+      <input type="file" id="file-tex" accept="image/*" hidden>
+    </div>
+
+    <div class="panel">
+      <h3 data-t="panelAnim"></h3>
+      <div class="field">
+        <label for="f-donor" data-t="animBase"></label>
+        <select id="f-donor"></select>
+        <div class="sub" id="st-compat"></div>
+      </div>
+      <div class="note" id="anim-note"></div>
+    </div>
+
+    <div class="panel">
+      <h3 data-t="panelStats"></h3>
+      <div class="grid2">
+        <div class="field"><label for="s-damage" data-t="damage"></label><input type="number" id="s-damage" min="1" max="200" step="1"></div>
+        <div class="field"><label for="s-kill" data-t="killAward"></label><input type="number" id="s-kill" min="0" max="10000" step="50"></div>
+        <div class="field"><label for="s-cycle-light" data-t="cycleLight"></label><input type="number" id="s-cycle-light" min="0.01" max="10" step="0.01"></div>
+        <div class="field"><label for="s-cycle-heavy" data-t="cycleHeavy"></label><input type="number" id="s-cycle-heavy" min="0.01" max="10" step="0.01"></div>
+        <div class="field"><label for="s-headshot" data-t="headshot"></label><input type="number" id="s-headshot" min="0" max="16" step="0.1"></div>
+        <div class="field"><label for="s-range" data-t="range"></label><input type="number" id="s-range" min="0" max="8192" step="64"></div>
+      </div>
+      <div class="note" data-t="statsNote"></div>
+    </div>
+
+    <div class="build-row">
+      <label class="check"><input type="checkbox" id="f-add" checked><span data-t="addInventory"></span></label>
+      <div class="running hidden" id="st-running" data-t="addInventoryRunning"></div>
+      <div class="status-line" id="status"></div>
+      <button class="primary" id="btn-build" data-t="build"></button>
+    </div>
+  </aside>
+</main>
+
+<script>
+'use strict';
+const T = window.T || {};
+function t(key, vars) {
+  let s = T[key] !== undefined ? T[key] : key;
+  if (typeof s === 'string') for (const [k, v] of Object.entries(vars || {})) s = s.split('${' + k + '}').join(String(v));
+  return s;
+}
+const $ = (sel) => document.querySelector(sel);
+const state = {
+  info: null, draft: null, donorKey: null, record: null, building: false,
+  yaw: -0.45, pitch: 0.25, zoom: 1.0, spin: true, dragging: false,
+  mesh: null, texDirty: true, meshDirty: true, slugEdited: false, lastMouse: null,
+  thumbKey: 0,
+};
+
+// ------------------------------------------------------------ texts & init
+function applyTexts() {
+  document.documentElement.lang = T.htmlLang || 'en';
+  document.title = T.title || 'Weapon Editor';
+  $('#brand').textContent = T.brand || 'Weapon Editor';
+  for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
+  for (const el of document.querySelectorAll('[data-tph]')) el.placeholder = t(el.dataset.tph);
+  for (const el of document.querySelectorAll('[data-tt]')) el.title = t(el.dataset.tt);
+  $('#btn-model-clear').title = T.clear || '';
+  $('#btn-tex-clear').title = T.clear || '';
+}
+
+function translit(text) {
+  // Cyrillic letters as escapes: the public copy's checker flags raw Cyrillic outside the texts
+  const map = {
+    '\u0430':'a','\u0431':'b','\u0432':'v','\u0433':'g','\u0434':'d','\u0435':'e','\u0451':'e','\u0436':'zh',
+    '\u0437':'z','\u0438':'i','\u0439':'y','\u043a':'k','\u043b':'l','\u043c':'m','\u043d':'n','\u043e':'o',
+    '\u043f':'p','\u0440':'r','\u0441':'s','\u0442':'t','\u0443':'u','\u0444':'f','\u0445':'h','\u0446':'ts',
+    '\u0447':'ch','\u0448':'sh','\u0449':'sch','\u044a':'','\u044b':'y','\u044c':'','\u044d':'e','\u044e':'yu',
+    '\u044f':'ya',
+  };
+  return text.toLowerCase().split('').map(c => map[c] !== undefined ? map[c] : c).join('');
+}
+function makeSlug(text) {
+  let s = translit(text || '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  if (!s) s = 'knife';
+  return s.slice(0, 40).replace(/_+$/g, '') || 'knife';
+}
+
+function log(message, cls) {
+  const box = $('#log');
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = message;
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+}
+function clearLog() { $('#log').textContent = ''; }
+function setStatus(text, isErr) {
+  const el = $('#status');
+  el.textContent = text || '';
+  el.classList.toggle('err', !!isErr);
+}
+
+function donorInfo(key) {
+  return (state.info && state.info.donors.find(d => d.key === key)) || null;
+}
+function donorTitle(key) { const d = donorInfo(key); return d ? d.title : key; }
+
+function fillDonors() {
+  const sel = $('#f-donor');
+  sel.textContent = '';
+  const compatible = state.draft ? new Set(state.draft.compatible) : null;
+  const groups = new Map();
+  for (const d of state.info.donors) {
+    if (!groups.has(d.category)) groups.set(d.category, []);
+    groups.get(d.category).push(d);
+  }
+  const order = ['rifle', 'smg', 'secondary', 'melee', 'grenade', 'c4', 'equipment', 'equipment2'];
+  for (const category of order) {
+    const list = groups.get(category);
+    if (!list) continue;
+    const group = document.createElement('optgroup');
+    group.label = t('cat_' + category, {}) !== 'cat_' + category ? t('cat_' + category) : category;
+    for (const d of list) {
+      const opt = document.createElement('option');
+      opt.value = d.key;
+      const ok = !compatible || compatible.has(d.key);
+      opt.textContent = ok ? d.title : t('incompatible', { title: d.title });
+      opt.disabled = !ok;
+      group.appendChild(opt);
+    }
+    sel.appendChild(group);
+  }
+  if (state.donorKey) sel.value = state.donorKey;
+}
+
+function fillRarities() {
+  const sel = $('#f-rarity');
+  sel.textContent = '';
+  for (const r of (state.info.rarities || [])) {
+    const opt = document.createElement('option');
+    opt.value = r;
+    opt.textContent = (T.rarityNames && T.rarityNames[r]) || r;
+    sel.appendChild(opt);
+  }
+}
+
+function setStats(stats) {
+  $('#s-damage').value = Math.round(stats.damage);
+  $('#s-kill').value = Math.round(stats.killAward);
+  $('#s-cycle-light').value = +Number(stats.cycles ? stats.cycles[0] : stats.cycleLight).toFixed(3);
+  $('#s-cycle-heavy').value = +Number(stats.cycles ? stats.cycles[1] : stats.cycleHeavy).toFixed(3);
+  $('#s-headshot').value = stats.headshot;
+  $('#s-range').value = Math.round(stats.range);
+  // the base's own weapon length: what a converted model is scaled to
+  if (stats.length) $('#f-size').value = +Number(stats.length).toFixed(1);
+}
+
+function updateAnimNote() {
+  renderAnimNote();
+}
+function renderAnimNote() {
+  const d = donorInfo(state.donorKey);
+  const note = $('#anim-note');
+  note.textContent = '';
+  if (!d) return;
+  const title = document.createElement('b');
+  title.textContent = d.title;
+  const text = t('animNote', { title: '\u0000', skeleton: d.skeleton.split('/').pop(), bones: d.bones.length });
+  const [before, after] = text.split('\u0000');
+  note.append(document.createTextNode(before || ''), title, document.createTextNode(after || ''));
+}
+
+function updateCompatText() {
+  const el = $('#st-compat');
+  if (!state.draft) { el.textContent = ''; return; }
+  el.textContent = t('bonesCompat', { n: state.draft.compatible.length });
+}
+
+function updateFileLabels() {
+  const m = $('#st-model'), tx = $('#st-tex');
+  const dm = donorInfo(state.donorKey);
+  $('#row-size').hidden = !(state.draft && state.draft.imported);
+  if (!state.draft) {
+    m.textContent = t('modelBase'); m.classList.remove('set');
+    tx.textContent = t('texBase'); tx.classList.remove('set');
+    return;
+  }
+  if (state.draft.hasModel) {
+    m.textContent = state.draft.imported
+      ? t('modelImported', { size: Number(state.draft.importSize || 9) })
+      : t('modelCustom', { bones: state.draft.bones.join(', ') });
+    m.classList.add('set');
+  } else {
+    m.textContent = dm ? t('modelBase') + ' · ' + dm.title : t('modelBase'); m.classList.remove('set');
+  }
+  if (state.draft.hasTexture) {
+    tx.textContent = t('texCustom', { w: state.texSize ? state.texSize[0] : '?', h: state.texSize ? state.texSize[1] : '?' }); tx.classList.add('set');
+  } else {
+    tx.textContent = dm ? t('texBase') + ' · ' + dm.title : t('texBase'); tx.classList.remove('set');
+  }
+}
+
+// ------------------------------------------------------------ API
+async function api(path, opts) {
+  let r;
+  try { r = await fetch(path, opts); }
+  catch { throw new Error(T.logServer || 'server error'); }
+  const text = await r.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { data = { error: text || String(r.status) }; }
+  if (!r.ok) throw new Error(data && data.error ? data.error : String(r.status));
+  return data;
+}
+function postJson(path, body) {
+  return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+}
+
+async function refreshInfo(keepWeapons) {
+  state.info = await api('/api/info?lang=' + encodeURIComponent(T.gameLang || 'russian'));
+  fillDonors();
+  if (keepWeapons !== false) renderWeapons();
+  $('#st-running').classList.toggle('hidden', !state.info.cs2Running);
+}
+
+function renderWeapons() {
+  const box = $('#weapons');
+  box.textContent = '';
+  const list = state.info.weapons || [];
+  if (!list.length) {
+    const none = document.createElement('div');
+    none.className = 'none';
+    none.textContent = t('noWeapons');
+    box.appendChild(none);
+    return;
+  }
+  const activeSlug = state.record ? state.record.slug : null;
+  for (const w of list) {
+    const card = document.createElement('div');
+    card.className = 'wcard' + (w.slug === activeSlug ? ' active' : '');
+    const img = document.createElement('img');
+    img.alt = '';
+    img.src = `/api/weapon/${encodeURIComponent(w.slug)}/icon?v=${state.thumbKey}`;
+    const info = document.createElement('div');
+    const name = document.createElement('div');
+    name.className = 'wname'; name.textContent = w.name; name.title = w.weaponName;
+    const meta = document.createElement('div');
+    meta.className = 'wmeta';
+    meta.textContent = `${w.weaponName} · #${w.defIndex}`;
+    const row = document.createElement('div');
+    row.className = 'wrow';
+    const open = document.createElement('button');
+    open.className = 'small ghost'; open.dataset.tt = 'openTitle'; open.title = T.openTitle || ''; open.textContent = T.open || 'Open';
+    open.onclick = (e) => { e.stopPropagation(); openWeapon(w.slug); };
+    const del = document.createElement('button');
+    del.className = 'small ghost danger'; del.textContent = T.delete || 'Delete'; del.title = T.deleteTitle || '';
+    let armed = 0;
+    del.onclick = async (e) => {
+      e.stopPropagation();
+      if (!armed) { armed = 1; del.textContent = T.deleteConfirm || '?'; setTimeout(() => { if (armed === 1) { armed = 0; del.textContent = T.delete || 'Delete'; } }, 2500); return; }
+      try {
+        const res = await postJson('/api/remove', { slug: w.slug });
+        state.info.weapons = res.weapons;
+        if (state.record && state.record.slug === w.slug) state.record = null;
+        state.thumbKey++;
+        renderWeapons();
+        log(t('logDeleted', { name: w.name }), 'ok');
+      } catch (err) { log(t('logError', { error: err.message }), 'err'); }
+    };
+    row.append(open, del);
+    info.append(name, meta, row);
+    card.append(img, info);
+    card.onclick = () => { document.body.classList.remove('mine-open'); openWeapon(w.slug); };
+    box.appendChild(card);
+  }
+}
+
+// ------------------------------------------------------------ draft & preview
+async function createDraft(body) {
+  clearLog();
+  state.record = null;
+  state.texSize = null;
+  try {
+    const d = await postJson('/api/draft', body || { donor: state.donorKey });
+    state.draft = d;
+    state.donorKey = d.donor;
+    state.meshDirty = true; state.texDirty = true;
+    fillDonors();
+    updateCompatText();
+    updateFileLabels();
+    renderAnimNote();
+    refreshPreview(true, true);
+    return d;
+  } catch (err) {
+    log(t('logError', { error: err.message }), 'err');
+  }
+}
+
+async function updateDraft(patch, opts) {
+  opts = opts || {};
+  if (!state.draft) return null;
+  try {
+    const d = await postJson('/api/draft/' + state.draft.id, Object.assign({}, patch, opts.body || {}));
+    state.draft = d;
+    if (patch.donor) state.donorKey = d.donor;
+    return d;
+  } catch (err) {
+    log(t('logError', { error: err.message }), 'err');
+    throw err;
+  }
+}
+
+function refreshPreview(meshChanged, texChanged) {
+  if (meshChanged) state.meshDirty = true;
+  if (texChanged) state.texDirty = true;
+  reloadMesh().catch(err => log(t('logError', { error: err.message }), 'err'));
+  reloadTexture().catch(err => log(t('logError', { error: err.message }), 'err'));
+  reloadDraftIcon();
+}
+
+function reloadDraftIcon() {
+  if (!state.draft) return;
+  const img = $('#pv-icon');
+  img.src = `/api/draft/${state.draft.id}/icon?t=${Date.now()}`;
+}
+
+async function reloadMesh() {
+  if (!state.meshDirty) return;
+  state.meshDirty = false;
+  if (!state.draft) return;
+  const r = await fetch(`/api/draft/${state.draft.id}/mesh`);
+  if (!r.ok) throw new Error((await r.text()) || String(r.status));
+  const buf = await r.arrayBuffer();
+  parseMesh(buf);
+  uploadMeshToGL();
+  $('#pv-empty').hidden = true;
+  $('#pv-info').textContent = state.mesh ? t('meshInfo', { v: state.mesh.count, t: state.mesh.triCount }) : '';
+}
+
+async function reloadTexture() {
+  if (!state.texDirty) return;
+  state.texDirty = false;
+  if (!state.draft) return;
+  const r = await fetch(`/api/draft/${state.draft.id}/texture`);
+  if (!r.ok) throw new Error((await r.text()) || String(r.status));
+  const blob = await r.blob();
+  const bmp = await createImageBitmap(blob);
+  state.texSize = [bmp.width, bmp.height];
+  uploadTextureToGL(bmp);
+  updateFileLabels();
+}
+
+// ------------------------------------------------------------ WebGL
+const glc = { gl: null, prog: null, vao: null, tex: null, vbo: null, ibo: null, u: {}, ready: false };
+const VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 a_pos;
+layout(location=1) in vec3 a_nrm;
+layout(location=2) in vec2 a_uv;
+uniform mat4 u_mvp;
+uniform mat4 u_rot;
+out vec3 v_nrm;
+out vec2 v_uv;
+out vec3 v_pos;
+void main() {
+  v_nrm = mat3(u_rot) * a_nrm;
+  v_uv = a_uv;
+  v_pos = a_pos;
+  gl_Position = u_mvp * vec4(a_pos, 1.0);
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 v_nrm;
+in vec2 v_uv;
+uniform sampler2D u_tex;
+uniform vec3 u_light;
+out vec4 outColor;
+void main() {
+  vec4 base = texture(u_tex, v_uv);
+  vec3 n = normalize(v_nrm);
+  if (!gl_FrontFacing) n = -n;
+  float ndl = max(dot(n, normalize(u_light)), 0.0);
+  float fill = max(dot(n, normalize(vec3(-0.6, 0.2, -0.5))), 0.0) * 0.35;
+  vec3 col = base.rgb * (0.32 + 0.68 * ndl + fill);
+  vec3 h = normalize(normalize(u_light) + vec3(0.0, 0.0, 1.0));
+  float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.22;
+  col += vec3(spec);
+  outColor = vec4(col, 1.0);
+}`;
+
+function initGL() {
+  const canvas = $('#gl');
+  const gl = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false });
+  if (!gl) { $('#pv-empty').textContent = 'WebGL2 unavailable'; return; }
+  glc.gl = gl; glc.canvas = canvas;
+  const compile = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  glc.prog = prog;
+  for (const n of ['u_mvp', 'u_rot', 'u_tex', 'u_light']) glc.u[n] = gl.getUniformLocation(prog, n);
+  glc.tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, glc.tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  glc.ready = true;
+  requestAnimationFrame(frame);
+}
+
+function parseMesh(buf) {
+  const dv = new DataView(buf);
+  const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+  if (magic !== 'WGeo') throw new Error('bad mesh');
+  const headerLen = dv.getUint32(4, true);
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, headerLen)));
+  let off = 8 + headerLen;
+  const n = header.vertices, tri = header.triangles;
+  const pos = new Float32Array(buf, off, n * 3); off += n * 12;
+  const nrm = new Float32Array(buf, off, n * 3); off += n * 12;
+  const uv = new Float32Array(buf, off, n * 2); off += n * 8;
+  const idx = new Uint32Array(buf, off, tri * 3);
+  state.mesh = { pos, nrm, uv, idx, count: n, triCount: tri };
+}
+
+function uploadMeshToGL() {
+  if (!glc.ready || !state.mesh) return;
+  const gl = glc.gl, m = state.mesh;
+  if (glc.vao) gl.deleteVertexArray(glc.vao);
+  if (glc.vbo) gl.deleteBuffer(glc.vbo);
+  if (glc.ibo) gl.deleteBuffer(glc.ibo);
+  glc.vao = gl.createVertexArray();
+  gl.bindVertexArray(glc.vao);
+  const inter = new Float32Array(m.count * 8);
+  for (let i = 0; i < m.count; i++) {
+    inter[i * 8 + 0] = m.pos[i * 3]; inter[i * 8 + 1] = m.pos[i * 3 + 1]; inter[i * 8 + 2] = m.pos[i * 3 + 2];
+    inter[i * 8 + 3] = m.nrm[i * 3]; inter[i * 8 + 4] = m.nrm[i * 3 + 1]; inter[i * 8 + 5] = m.nrm[i * 3 + 2];
+    inter[i * 8 + 6] = m.uv[i * 2]; inter[i * 8 + 7] = m.uv[i * 2 + 1];
+  }
+  glc.vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, glc.vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, inter, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24);
+  glc.ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glc.ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.idx, gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+}
+
+function uploadTextureToGL(bmp) {
+  if (!glc.ready) return;
+  const gl = glc.gl;
+  gl.bindTexture(gl.TEXTURE_2D, glc.tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+
+function mat4Mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+    o[c * 4 + r] = s;
+  }
+  return o;
+}
+function mat4Perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+}
+function mat4RotX(a) { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]); }
+function mat4RotY(a) { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]); }
+function mat4Translate(x, y, z) { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]); }
+
+let lastTime = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - lastTime) / 1000 || 0);
+  lastTime = now;
+  if (state.spin && !state.dragging) state.yaw += dt * 0.55;
+  if (!glc.ready) return;
+  const gl = glc.gl, canvas = glc.canvas;
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round(rect.width * dpr)), h = Math.max(1, Math.round(rect.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if (!state.mesh || !state.mesh.count) return;
+  gl.enable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);
+  gl.useProgram(glc.prog);
+  const aspect = w / Math.max(1, h);
+  const proj = mat4Perspective(0.62, aspect, 0.1, 50);
+  const dist = 3.3 / state.zoom;
+  const rot = mat4Mul(mat4RotX(state.pitch), mat4RotY(state.yaw));
+  const mvp = mat4Mul(mat4Mul(proj, mat4Translate(0, 0, -dist)), rot);
+  gl.uniformMatrix4fv(glc.u.u_mvp, false, mvp);
+  gl.uniformMatrix4fv(glc.u.u_rot, false, rot);
+  gl.uniform3f(glc.u.u_light, 0.45, 0.75, 0.85);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, glc.tex);
+  gl.uniform1i(glc.u.u_tex, 0);
+  gl.bindVertexArray(glc.vao);
+  gl.drawElements(gl.TRIANGLES, state.mesh.triCount * 3, gl.UNSIGNED_INT, 0);
+  gl.bindVertexArray(null);
+}
+
+// ------------------------------------------------------------ form logic
+function currentDonorKey() { return $('#f-donor').value; }
+
+function onDonorUserChange() {
+  const key = currentDonorKey();
+  state.donorKey = key;
+  state.record = null;
+  const d = donorInfo(key);
+  if (d) setStats(d);
+  fillDonors();
+  renderAnimNote();
+  updateFileLabels();
+  updateDraft({ donor: key }).then(() => {
+    updateCompatText();
+    fillDonors();
+    refreshPreview(state.draft.hasModel ? false : true, state.draft.hasTexture ? false : true);
+    // a model with different bones can't use this base: warn, the server will refuse the build
+    if (state.draft && !state.draft.compatible.includes(key)) {
+      clearLog();
+      log(t('logError', { error: 'bones: ' + state.draft.bones.join(', ') + ' / base: ' + d.bones.join(', ') }), 'err');
+    } else clearLog();
+  }).catch(() => {});
+}
+
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(fr.result);
+    fr.onerror = () => reject(new Error('read failed'));
+    fr.readAsDataURL(file);
+  });
+}
+
+async function uploadModel(file) {
+  if (!file) return;
+  if (!/\.(vmdl_c|vmdl|obj|glb|gltf)$/i.test(file.name)) { log(t('errModelExt'), 'err'); setStatus(t('errModelExt'), true); return; }
+  if (file.size > 64 * 1024 * 1024) { log(t('errModelBig'), 'err'); setStatus(t('errModelBig'), true); return; }
+  setStatus(t('loading'));
+  try {
+    const dataUrl = await readFileAsDataURL(file);
+    const d = await updateDraft({ model: dataUrl, modelName: file.name, importSize: Number($('#f-size').value) || 9 });
+    setStatus('');
+    clearLog();
+    if (!d.compatible.length) {
+      log(t('errNoCompat'), 'err');
+      setStatus(t('errNoCompat'), true);
+      await updateDraft({ model: '' });
+      state.draft.hasModel = false; state.draft.hasTexture = d.hasTexture;
+      $('#file-model').value = '';
+      refreshPreview(true, false);
+      return;
+    }
+    if (!d.compatible.includes(state.donorKey)) {
+      state.donorKey = d.compatible[0];
+      await updateDraft({ donor: state.donorKey, importSize: Number($('#f-size').value) || 9 });
+      fillDonors();
+      const nd = donorInfo(state.donorKey);
+      if (nd) setStats(nd);
+    }
+    fillDonors();
+    renderAnimNote();
+    updateCompatText();
+    updateFileLabels();
+    refreshPreview(true, false);
+    log(d.imported ? t('importedModel', { bones: d.bones.length }) : d.bones.join(', '), 'ok');
+  } catch (err) {
+    setStatus(t('logError', { error: err.message }), true);
+    log(t('logError', { error: err.message }), 'err');
+  } finally {
+    $('#file-model').value = '';
+  }
+}
+
+async function clearModel() {
+  try {
+    await updateDraft({ model: '' });
+    state.draft.hasModel = false;
+    updateFileLabels();
+    refreshPreview(true, false);
+    fillDonors();
+  } catch (err) {}
+}
+
+async function uploadTexture(file) {
+  if (!file) return;
+  if (!/^image\//.test(file.type) && !/\.(png|jpe?g|webp|bmp)$/i.test(file.name)) { log(t('errImage'), 'err'); setStatus(t('errImage'), true); return; }
+  setStatus(t('loading'));
+  try {
+    const dataUrl = await readFileAsDataURL(file);
+    await updateDraft({ texture: dataUrl });
+    setStatus('');
+    state.draft.hasTexture = true;
+    refreshPreview(false, true);
+  } catch (err) {
+    setStatus(t('logError', { error: err.message }), true);
+    log(t('logError', { error: err.message }), 'err');
+  } finally {
+    $('#file-tex').value = '';
+  }
+}
+
+async function clearTexture() {
+  try {
+    await updateDraft({ texture: '' });
+    state.draft.hasTexture = false;
+    updateFileLabels();
+    refreshPreview(false, true);
+  } catch (err) {}
+}
+
+async function openWeapon(slug) {
+  clearLog();
+  try {
+    const d = await postJson('/api/draft', { weapon: slug });
+    state.draft = d;
+    state.donorKey = d.donor;
+    state.record = d.record;
+    state.texSize = null;
+    state.slugEdited = true;
+    const w = d.record;
+    $('#f-name').value = w.name;
+    $('#f-slug').value = w.slug;
+    $('#f-desc').value = w.description || '';
+    $('#f-rarity').value = w.rarity;
+    setStats(w.stats);
+    fillDonors();
+    updateCompatText();
+    renderAnimNote();
+    updateFileLabels();
+    state.meshDirty = true; state.texDirty = true;
+    refreshPreview(true, true);
+    renderWeapons();
+    log(t('logOpened', { name: w.name }), 'ok');
+    setStatus('');
+  } catch (err) {
+    log(t('logError', { error: err.message }), 'err');
+  }
+}
+async function newWeapon() {
+  clearLog();
+  state.record = null;
+  state.slugEdited = false;
+  state.texSize = null;
+  $('#f-name').value = '';
+  $('#f-slug').value = '';
+  $('#f-desc').value = '';
+  $('#f-rarity').value = 'ancient';
+  const d = donorInfo(state.donorKey) || (state.info && state.info.donors[0]);
+  if (d) {
+    state.donorKey = d.key;
+    setStats(d);
+  }
+  await createDraft({ donor: state.donorKey });
+  fillDonors();
+  renderAnimNote();
+  updateFileLabels();
+  updateCompatText();
+  renderWeapons();
+  setStatus('');
+}
+
+async function buildWeapon() {
+  if (state.building) return;
+  const name = $('#f-name').value.trim();
+  const slug = ($('#f-slug').value.trim().toLowerCase() || makeSlug(name));
+  if (!name) { setStatus(t('errNoName'), true); $('#f-name').focus(); return; }
+  if (!/^[a-z0-9_]{1,40}$/.test(slug)) { setStatus(T.slugHint || 'bad slug', true); $('#f-slug').focus(); return; }
+  if (state.draft && !state.draft.compatible.includes(state.donorKey)) {
+    setStatus(t('errNoCompat'), true);
+    return;
+  }
+  state.building = true;
+  $('#btn-build').disabled = true;
+  $('#btn-build').textContent = t('building');
+  setStatus(t('logBuilding'));
+  try {
+    if (!state.draft) await createDraft({ donor: state.donorKey });
+    const body = {
+      draft: state.draft.id, name, slug,
+      description: $('#f-desc').value.trim(),
+      rarity: $('#f-rarity').value,
+      donor: state.donorKey,
+      damage: Number($('#s-damage').value),
+      killAward: Number($('#s-kill').value),
+      cycleLight: Number($('#s-cycle-light').value),
+      cycleHeavy: Number($('#s-cycle-heavy').value),
+      headshot: Number($('#s-headshot').value),
+      range: Number($('#s-range').value),
+      addItem: $('#f-add').checked,
+      size: 2048,
+    };
+    const res = await postJson('/api/build', body);
+    await refreshInfo(true);
+    const bound = (state.info.weapons || []).find(w => w.slug === res.slug);
+    state.thumbKey++;
+    if (bound) state.record = bound;
+    renderWeapons();
+    clearLog();
+    for (const line of res.log) log(line, 'ok');
+    log(t('logBuilt', { dir: state.info.modDir }), 'ok');    setStatus('');
+  } catch (err) {
+    log(t('logError', { error: err.message }), 'err');
+    setStatus(t('logError', { error: err.message }), true);
+  } finally {
+    state.building = false;
+    $('#btn-build').disabled = false;
+    $('#btn-build').textContent = t('build');
+  }
+}
+
+function bindEvents() {
+  $('#btn-new').onclick = () => { document.body.classList.remove('mine-open'); newWeapon(); };
+  $('#btn-mine').onclick = () => document.body.classList.toggle('mine-open');
+  $('#btn-build').onclick = () => buildWeapon();
+  $('#f-donor').onchange = () => onDonorUserChange();
+  $('#btn-model').onclick = () => $('#file-model').click();
+  $('#file-model').onchange = (e) => uploadModel(e.target.files[0]);
+  $('#btn-model-clear').onclick = () => clearModel();
+  $('#btn-tex').onclick = () => $('#file-tex').click();
+  $('#file-tex').onchange = (e) => uploadTexture(e.target.files[0]);
+  $('#btn-tex-clear').onclick = () => clearTexture();
+  $('#f-size').onchange = async () => {
+    if (!state.draft || !state.draft.imported) return;
+    setStatus(t('loading'));
+    try {
+      await updateDraft({ importSize: Number($('#f-size').value) || 9 });
+      setStatus('');
+      updateFileLabels();
+      refreshPreview(true, false);
+    } catch (err) {
+      setStatus(t('logError', { error: err.message }), true);
+    }
+  };
+  $('#f-name').oninput = () => {
+    if (!state.slugEdited) $('#f-slug').value = makeSlug($('#f-name').value);
+  };
+  $('#f-slug').oninput = () => {
+    const v = $('#f-slug').value;
+    state.slugEdited = v.length > 0;
+  };
+  $('#chk-spin').onchange = (e) => { state.spin = e.target.checked; };
+  $('#btn-reset').onclick = () => { state.yaw = -0.45; state.pitch = 0.25; state.zoom = 1; };
+
+  const stage = $('#stage');
+  stage.addEventListener('pointerdown', (e) => {
+    state.dragging = true; state.lastMouse = [e.clientX, e.clientY];
+    stage.classList.add('dragging');
+    stage.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!state.dragging) return;
+    const dx = e.clientX - state.lastMouse[0], dy = e.clientY - state.lastMouse[1];
+    state.lastMouse = [e.clientX, e.clientY];
+    state.yaw += dx * 0.011;
+    state.pitch = Math.max(-1.45, Math.min(1.45, state.pitch + dy * 0.011));
+  });
+  const endDrag = (e) => { state.dragging = false; stage.classList.remove('dragging'); };
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    state.zoom = Math.max(0.45, Math.min(4, state.zoom * Math.exp(-e.deltaY * 0.0012)));
+  }, { passive: false });
+}
+
+async function init() {
+  applyTexts();
+  initGL();
+  bindEvents();
+  try {
+    await refreshInfo(true);
+  } catch (err) {
+    log(t('logError', { error: err.message }), 'err');
+    return;
+  }
+  fillRarities();
+  const first = state.info.donors[0];
+  if (first) {
+    state.donorKey = first.key;
+    setStats(first);
+  }
+  $('#f-rarity').value = 'ancient';
+  await createDraft({ donor: state.donorKey });
+  fillDonors();
+  renderAnimNote();
+  updateCompatText();
+  updateFileLabels();
+  renderWeapons();
+  setStatus('');
+}
+init();
+</script>
+</body>
+</html>
