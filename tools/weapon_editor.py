@@ -33,7 +33,7 @@ import uuid
 import webbrowser
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -49,6 +49,7 @@ MOD_DIR = "weapons"  # <data>\mods\weapons
 FIRST_DEF = 45000  # item definitions; the game's end at about 30100, cases start at 40000
 WEAPONS_SCRIPT = "scripts/weapons.vdata_c"
 ICON_PATH = "panorama/images/econ/weapons/base_weapons/{name}_png"
+HUD_ICON = "panorama/images/icons/equipment/{short}"
 RARITIES = ["common", "uncommon", "rare", "mythical", "legendary", "ancient"]
 RARITY_VALUE = {"common": 1, "uncommon": 2, "rare": 3, "mythical": 4, "legendary": 5, "ancient": 6}
 
@@ -214,6 +215,111 @@ class ModelInfo:
             draw.polygon([(float(px[i]), float(py[i])) for i in tri],
                          fill=tuple(int(v) for v in np.clip(colour, 0, 255)) + (255,))
         return np.asarray(image)
+
+
+def hud_silhouette(model, width=66, height=32, max_points=220, fill="white"):
+    """The weapon's outline for the HUD (the slot icon in a match): the model seen from the side as
+    one SVG path, white fill, on the game's own canvas. The game's icons are compiled .vsvg files
+    holding an SVG as text, so a path is all a weapon needs.
+
+    The outline is built from the model's screen-space silhouette: every triangle is filled into a
+    mask, the mask's boundary is traced, and the longest contour is drawn. Filling triangles one by
+    one would make a megabyte of path (a knife has 14 000 of them) and the HUD only needs a shape."""
+    c, length, height_axis, depth = model.frame()
+    x = (model.position - c) @ length
+    y = (model.position - c) @ height_axis
+    margin = 2.0
+    span = max(float(np.ptp(x)), 1e-9)
+    scale = (width - margin * 2) / span
+    fit_y = (height - margin * 2) / max(float(np.ptp(y)), 1e-9)
+    scale = min(scale, fit_y)
+    px = (x - x.min()) * scale + margin + ((width - margin * 2) - span * scale) / 2
+    py = height - margin - (y - y.min()) * scale
+    # a mask three times the icon, the outline traced there and then scaled down: no staircase edges
+    W, H = int(width * 4), int(height * 4)
+    mask = Image.new("L", (W, H), 0)
+    pen = ImageDraw.Draw(mask)
+    for tri in model.triangles:
+        pen.polygon([(float(px[i]) * 4, float(py[i]) * 4) for i in tri], fill=255)
+    mask = mask.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
+    contour = _longest_contour(np.asarray(mask) > 127)
+    if len(contour) < 3:
+        return None
+    if len(contour) > max_points:  # keep the shape, drop the detail
+        step = len(contour) / max_points
+        contour = [contour[int(i * step)] for i in range(max_points)]
+    points = " L".join(f"{x / 4:.1f},{y / 4:.1f}" for x, y in contour)
+    return ('<?xml version="1.0" encoding="utf-8"?>\n'
+            '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" '
+            f'width="{width}px" height="{height}px" viewBox="0 0 {width} {height}" xml:space="preserve">\n'
+            f'<g fill="{fill}" fill-rule="evenodd" clip-rule="evenodd">'
+            f'<path fill="{fill}" d="M{points} Z"/></g>\n</svg>\n')
+
+
+def _longest_contour(mask):
+    """The boundary of a filled region of a mask, as a list of (x, y) points (Moore-neighbour
+    tracing). The mask is small, so a plain walk is fast enough and needs no library."""
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return []
+    # the topmost-leftmost pixel is on the boundary; start there with the walker facing west
+    start = int(np.lexsort((xs, ys))[0])
+    sx, sy = int(xs[start]), int(ys[start])
+    # the eight neighbours, clockwise from the west
+    neighbours = [(-1, 0), (-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1)]
+    h, w = mask.shape
+
+    def inside(px, py):
+        return 0 <= px < w and 0 <= py < h and mask[py, px]
+
+    contour = [(sx, sy)]
+    cx, cy = sx, sy
+    back = 4  # the previous pixel is taken to be to the east: sweep clockwise from the west
+    for _ in range(len(xs) * 4 + 64):
+        found = None
+        for step in range(8):
+            d = (back + step) % 8
+            nx, ny = cx + neighbours[d][0], cy + neighbours[d][1]
+            if inside(nx, ny):
+                found = (nx, ny, d)
+                break
+        if found is None:
+            return contour  # an isolated pixel: nothing to walk along
+        nx, ny, d = found
+        back = (d + 5) % 8  # from the new pixel, the old one lies here; sweep clockwise from it
+        if (nx, ny) == (sx, sy):
+            return contour
+        contour.append((nx, ny))
+        cx, cy = nx, ny
+    return contour
+
+
+def _svg_canvas(data):
+    """(width, height) from the SVG text inside a .vsvg_c's DATA block, as the game's own icons have
+    it; (66, 32) when it can't be read."""
+    start = data.find(b"<svg")
+    if start < 0:
+        return 66, 32
+    head = data[start:start + 400].decode("utf-8", "replace")
+    match_w = re.search(r'width="([\d.]+)', head)
+    match_h = re.search(r'height="([\d.]+)', head)
+    if not match_w or not match_h:
+        return 66, 32
+    return float(match_w.group(1)), float(match_h.group(1))
+
+
+def build_vsvg(template_blob, svg_text):
+    """A .vsvg_c: the game's own block layout with our SVG text in DATA (the first two uint32 are the
+    source's own header values, kept as they are)."""
+    res = s2.Resource.parse(template_blob)
+    data = res.block("DATA")
+    prefix = data[:data.find(b"<?xml")]
+    res.set_block("DATA", prefix + svg_text.encode("utf-8"))
+    out = res.build()
+    back = s2.Resource.parse(out).block("DATA")
+    if back[back.find(b"<?xml"):] != svg_text.encode("utf-8"):
+        raise ValueError("the built .vsvg_c didn't keep the SVG")
+    return out
 
 
 def _principal(mask):
@@ -701,6 +807,12 @@ class WeaponEditor:
         self.write(ICON_PATH.format(name=weapon_name) + ".vtex_c", msm.encode_icon(icon, None))
         files.append(ICON_PATH.format(name=weapon_name) + ".vtex_c")
 
+        # the HUD slot silhouette: a compiled SVG, made from the model. Without it a match shows the
+        # weapon's name but no outline in the equipment slot.
+        hud = self.hud_icon(model, donor, weapon_name)
+        if hud:
+            files.extend(hud)
+
         # sources for a rebuild
         os.makedirs(os.path.join(self.mod.dir, "sources"), exist_ok=True)
         with open(os.path.join(self.mod.dir, "sources", slug + ".vmdl_c"), "wb") as f:
@@ -741,6 +853,42 @@ class WeaponEditor:
 
     def icon_for(self, model, rgba, donor):
         return model.drawn(rgba, self.base_icon(donor))
+
+    def hud_icon(self, model, donor, weapon_name):
+        """The equip-slot silhouette (a .vsvg_c) built from the model.
+
+        Two different files hang on this, and the game picks them by two different rules:
+        - `icons/equipment/<short>.vsvg` for the kill feed and the item panels: the short name of the
+          weapon (`weapon_knife_x` -> `knife_x`, like `knife_karambit`);
+        - `icons/equipment/melee.vsvg` is what the loadout screen draws for the melee slot no matter
+          which knife is in it (`GetDefName` returns the slot name for melee), so a knife with its own
+          picture still shows that one there. Only a real knife of the game overrides it, by name.
+        Both are written: the named one where the game looks the weapon up, and `melee` as well so the
+        loadout slot shows our shape instead of an empty one."""
+        short = weapon_name[len("weapon_"):]
+        written = []
+        for target, sources in (
+            (HUD_ICON.format(short=short),
+             (HUD_ICON.format(short=short), HUD_ICON.format(short=donor.name[len("weapon_"):]),
+              HUD_ICON.format(short="knife"), HUD_ICON.format(short="melee"))),
+            # the loadout screen always draws melee.vsvg for the melee slot, whatever knife is in it
+            # (`GetDefName` returns the slot name for melee), so that file gets our shape too
+            (HUD_ICON.format(short="melee"),
+             (HUD_ICON.format(short="melee"), HUD_ICON.format(short="knife"))),
+        ):
+            template_path = next((name + ".vsvg_c" for name in sources if name + ".vsvg_c" in self.game.entries), None)
+            if template_path is None:
+                continue
+            template = self.game.read(template_path)
+            # the template's own canvas, so each file keeps the proportions the game gives it
+            width, height = _svg_canvas(s2.Resource.parse(template).block("DATA"))
+            svg = hud_silhouette(model, width, height, fill="white")
+            if svg is None:
+                continue
+            path = target + ".vsvg_c"
+            self.write(path, build_vsvg(template, svg))
+            written.append(path)
+        return written
 
     def write_weapons_script(self):
         """scripts\\weapons.vdata_c with one copy of each base's entry per custom weapon: a single
@@ -791,13 +939,34 @@ class WeaponEditor:
             f.write('"items_game"\n{\n\t"items"\n\t{\n')
             for slug, w in sorted(self.weapons.items(), key=lambda kv: kv[1]["defIndex"]):
                 donor = self.donor(w["donor"])
-                users = donor.item.get("used_by_classes") or {"terrorists": "1", "counter-terrorists": "1"}
+                # the base's own teams: an AK is terrorist-only in the game, and declaring both would
+                # give CTs a weapon the client has no loadout slot for
+                users = self.game.resolved(donor.item, "used_by_classes")
+                if not isinstance(users, dict) or not users:
+                    users = {"terrorists": "1", "counter-terrorists": "1"}
                 # a knife is the game's unusual melee item; any other weapon copies the base's prefab
                 # (so its class, type name, loadout slot and sounds are the base's)
                 prefab = "melee_unusual" if donor.category == "melee" else donor.item.get("prefab", "")
+                # the loadout fields the client needs to put the weapon into a slot: every gun of the
+                # game carries them, and without them the item shows up but can't be equipped or
+                # inspected (the base's values, so our weapon takes the base's slot: an AK still goes
+                # to rifle1, a pistol to its secondary slot)
+                loadout = []
+                for field in ("item_class", "baseitem", "item_gear_slot", "item_gear_slot_position",
+                              "inv_group_equipment", "flexible_loadout_category", "flexible_loadout_group",
+                              "flexible_loadout_slot", "flexible_loadout_default", "item_shares_equip_slot"):
+                    value = self.game.resolved(donor.item, field)
+                    if value is not None and not isinstance(value, dict):
+                        loadout.append(f'\t\t\t"{field}"\t\t"{value}"\n')
+                # the camera the client uses for the inspect scene, also from the base
+                camera = self.game.resolved(donor.item, "inventory_image_data")
+                if isinstance(camera, dict) and camera:
+                    loadout.append('\t\t\t"inventory_image_data"\n\t\t\t{\n'
+                                   + _kv_block(camera, 4) + "\t\t\t}\n")
                 f.write(f'\t\t"{w["defIndex"]}"\n\t\t{{\n'
                         f'\t\t\t"name"\t\t"{w["weaponName"]}"\n'
                         + (f'\t\t\t"prefab"\t\t"{prefab}"\n' if prefab else "")
+                        + "".join(loadout)
                         + f'\t\t\t"item_name"\t\t"#{_token(w["weaponName"])}"\n'
                         f'\t\t\t"item_description"\t\t"#{_token(w["weaponName"])}_Desc"\n'
                         f'\t\t\t"item_quality"\t\t"normal"\n'
@@ -884,6 +1053,18 @@ def _deep_copy(node):
 
 def _token(weapon_name):
     return "Weapon_" + weapon_name[len("weapon_"):]
+
+
+def _kv_block(value, indent):
+    """A nested KeyValues block from a plain dict of strings, tabbed to `indent`."""
+    pad = "\t" * indent
+    out = []
+    for key, item in value.items():
+        if isinstance(item, dict):
+            out.append(f'{pad}"{key}"\n{pad}{{\n' + _kv_block(item, indent + 1) + f"{pad}}}\n")
+        else:
+            out.append(f'{pad}"{key}"\t\t"{item}"\n')
+    return "".join(out)
 
 
 def _decode(value):

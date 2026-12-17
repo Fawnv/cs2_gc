@@ -295,15 +295,22 @@ def merge(meshes):
 
 def fit(mesh, size, align, log=print):
     """The mesh in the game's weapon frame: the longest side along +z (when `align`), the middle of
-    the bounding box at the origin, the longest side `size` units long. Knives are about 5-20."""
+    the bounding box at the origin, the longest side `size` units long. Knives are about 5-20.
+
+    The axes are picked by the model's own bounding box, not by PCA: a curved blade (a karambit, a
+    claw) spreads diagonally, and the principal axis of a hook runs across its curve instead of along
+    the weapon, which turned a claw into a fat slab."""
     position = mesh.position.copy()
+    axes = np.eye(3)
     if align:
-        evals, evecs = np.linalg.eigh(np.cov((position - position.mean(0)).T))
-        order = np.argsort(evals)[::-1]
-        length, height, depth = evecs[:, order[0]], evecs[:, order[1]], evecs[:, order[2]]
-        # a right-handed frame with the long side on z, the flat side facing +x (the shape of the
-        # game's knives: the blade lies in the y/z plane and is as thin as possible along x)
-        axes = np.stack([depth, height, length], 1)
+        extents = np.ptp(position, axis=0)
+        order = np.argsort(extents)[::-1]
+        length, height, depth = order[0], order[1], order[2]
+        # a right-handed frame with the long side on z, the flat side facing +x (the game's knives lie
+        # in the y/z plane and are thinnest along x)
+        axes = np.stack([
+            np.eye(3)[depth], np.eye(3)[height], np.eye(3)[length],
+        ], 1)
         if np.linalg.det(axes) < 0:
             axes[:, 0] = -axes[:, 0]
         position = position @ axes
@@ -527,9 +534,23 @@ def _fields(ctrl, mesh_index=0):
 def read_mesh_file(path, log=print):
     """A model file of any supported format as one fitted Mesh plus the texture it came with."""
     meshes = read_model(path, log)
+    if path.lower().endswith((".glb", ".gltf")):
+        meshes = [_yup_to_zup(mesh) for mesh in meshes]
     merged = merge(meshes)
     texture = next((m.texture for m in meshes if m.texture), None)
     return merged, texture
+
+
+def _yup_to_zup(mesh):
+    """glTF is Y-up, the game's models are Z-up: (x, y, z) -> (x, -z, y). Without this the weapon
+    ends up lying on its side and the editor stretches the wrong axis to the length."""
+    p = mesh.position
+    position = np.stack([p[:, 0], -p[:, 2], p[:, 1]], 1)
+    normal = None
+    if mesh.normal is not None:
+        n = mesh.normal
+        normal = np.stack([n[:, 0], -n[:, 2], n[:, 1]], 1)
+    return Mesh(position, mesh.uv, normal, mesh.triangles, mesh.name, mesh.texture)
 
 
 def main():

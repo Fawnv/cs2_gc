@@ -53,6 +53,16 @@ class WeaponEditorTest(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.data, ignore_errors=True)
 
+    def setUp(self):
+        """Every test starts from an empty mod: the tools share one data folder, and a weapon left by
+        another test would change the ids and the file list it sees."""
+        mods = os.path.join(self.data, "mods")
+        if os.path.isdir(mods):
+            shutil.rmtree(mods, ignore_errors=True)
+        with open(os.path.join(self.data, "inventory.txt"), "w", encoding="utf-8", newline="\n") as f:
+            f.write('"items"\n{\n}\n"account"\n{\n}\n"default_equips"\n{\n}\n')
+        self.__class__.editor = we.WeaponEditor(self.game, self.data, "Custom weapons")
+
     def mod_path(self, *parts):
         return os.path.join(self.data, "mods", "weapons", *parts)
 
@@ -385,15 +395,20 @@ class WeaponEditorTest(unittest.TestCase):
 
     def test_rebuild_keeps_the_id_and_a_second_weapon_takes_the_next(self):
         second = "\u0412\u0442\u043e\u0440\u043e\u0439"
+        # the first weapon of this editor takes 45000, so a second one has to land on 45001
+        draft = self.editor.new_draft({"donor": "weapon_knife_butterfly"})
+        self.editor.build({"draft": draft["id"], "name": "First", "slug": "first_knife", "size": 512})
+        self.assertEqual(self.editor.weapons["first_knife"]["defIndex"], 45000)
         draft = self.editor.new_draft({"donor": "weapon_knife_butterfly"})
         first = self.editor.build({"draft": draft["id"], "name": second, "slug": "second_knife", "size": 512})
         self.assertEqual(self.editor.weapons["second_knife"]["defIndex"], 45001)
         self.assertEqual(first["weapons"][-1]["slug"], "second_knife")
+        # rebuilding the same slug keeps its id instead of taking the next free one
         draft = self.editor.new_draft({"donor": "weapon_knife_butterfly"})
         again = self.editor.build({"draft": draft["id"], "name": second, "slug": "second_knife", "size": 512})
         self.assertEqual(self.editor.weapons["second_knife"]["defIndex"], 45001)
         self.assertEqual([w["slug"] for w in again["weapons"]].count("second_knife"), 1)
-        self.assertEqual(sorted(self.editor.weapons), ["second_knife", "test_knife"])
+        self.assertEqual(sorted(self.editor.weapons), ["first_knife", "second_knife"])
 
     def test_bones_mismatch_is_refused(self):
         import base64
@@ -452,20 +467,104 @@ class WeaponEditorTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.editor.update_draft({"id": draft["id"], "projection": "nonsense"})
 
+    def test_gun_item_has_loadout_fields(self):
+        """A gun's item needs the loadout fields its base has (baseitem, item_gear_slot, the flexible
+        loadout slot, the inspect camera): without them it shows in the inventory but can't be
+        equipped or inspected."""
+        draft = self.editor.new_draft({"donor": "weapon_ak47"})
+        self.editor.build({"draft": draft["id"], "name": "Slots", "slug": "slots", "size": 512})
+        record = self.editor.weapons["slots"]
+        with open(self.mod_path("items_game.txt"), encoding="utf-8") as f:
+            item = msm.to_dict(msm.parse_kv(f.read()))["items_game"]["items"][str(record["defIndex"])]
+        base = self.editor.donor("weapon_ak47").item
+        for field in ("item_class", "baseitem", "item_gear_slot", "flexible_loadout_slot",
+                      "flexible_loadout_category", "inv_group_equipment"):
+            self.assertEqual(str(item.get(field)), str(self.game.resolved(base, field)), field)
+        self.assertIn("inventory_image_data", item)
+        # the base's own teams, not both
+        self.assertEqual(item["used_by_classes"], {"terrorists": "1"})
+        self.editor.remove("slots")
+
+    def test_hud_silhouette(self):
+        """The equip-slot outline is a compiled SVG the game can only get as a file: the editor builds
+        one from the model, on the game's own 66x32 canvas."""
+        model = self.editor.donor("weapon_knife_karambit").model_info(self.game)
+        svg = we.hud_silhouette(model)
+        self.assertIn("<svg", svg)
+        self.assertIn('width="66px"', svg)
+        self.assertIn('height="32px"', svg)
+        import re
+        points = [(float(a), float(b)) for a, b in re.findall(r"([\d.]+),([\d.]+)", svg)]
+        self.assertGreater(len(points), 20)
+        self.assertLess(len(svg), 20_000)  # a shape, not one path per triangle
+        self.assertTrue(all(0 <= x <= 66 and 0 <= y <= 32 for x, y in points))
+        # it has to fill the canvas, not sit in a corner
+        self.assertGreater(max(x for x, _ in points) - min(x for x, _ in points), 40)
+
+    def test_hud_icon_is_written(self):
+        draft = self.editor.new_draft({"donor": "weapon_knife_karambit"})
+        self.editor.build({"draft": draft["id"], "name": "Hud", "slug": "hud_knife", "size": 512})
+        record = self.editor.weapons["hud_knife"]
+        hud = [p for p in record["files"] if p.endswith(".vsvg_c")]
+        # the named icon (the kill feed and item panels look the weapon up by name) and melee.vsvg,
+        # which is what the loadout screen draws for the melee slot whatever knife is in it
+        self.assertEqual(hud, ["panorama/images/icons/equipment/knife_hud_knife.vsvg_c",
+                               "panorama/images/icons/equipment/melee.vsvg_c"])
+        for path in hud:
+            with open(self.mod_path("files", *path.split("/")), "rb") as f:
+                blob = f.read()
+            data = s2.Resource.parse(blob).block("DATA")
+            start = data.find(b"<svg")
+            self.assertGreater(start, 0, path)
+            self.assertIn(b"<svg", data[start:])
+            self.assertIn(b"</svg>", data[start:])
+            self.assertIn(b'fill="white"', data[start:])
+        self.editor.remove("hud_knife")
+
+    def test_gltf_is_y_up(self):
+        """glTF is Y-up and the game's models are Z-up: without the swap a weapon comes out lying on
+        its side, and the editor stretches the wrong axis to the requested length."""
+        pos = np.array([[0, 1, 0], [0, 0, 2], [3, 0, 0]], np.float64)
+        mesh = wm.Mesh(pos, np.zeros((3, 2)), None, np.zeros((0, 3), np.int64))
+        swapped = wm._yup_to_zup(mesh)
+        # x stays, y becomes z, z becomes -y
+        self.assertEqual(swapped.position[0].tolist(), [0, 0, 1])
+        self.assertEqual(swapped.position[1].tolist(), [0, -2, 0])
+        self.assertEqual(swapped.position[2].tolist(), [3, 0, 0])
+
+    def test_fit_uses_the_bounding_box(self):
+        """The axes come from the bounding box, not from PCA: a curved blade's principal axis runs
+        across its curve, which used to turn a claw into a slab."""
+        # a hook: long in z, tall in y, thin in x, with a curve so PCA would prefer a diagonal
+        z = np.linspace(-3, 3, 40)
+        y = 0.6 * np.sin(z * 0.6)
+        x = np.linspace(-0.05, 0.05, 40)
+        pos = np.stack([x, y, z], 1)
+        mesh = wm.Mesh(pos, np.zeros((40, 2)), None, np.zeros((0, 3), np.int64))
+        fitted = wm.fit(mesh, 9.0, True, log=lambda *a: None)
+        spans = np.ptp(fitted.position, axis=0)
+        self.assertAlmostEqual(float(spans[2]), 9.0, places=3)   # length along z
+        self.assertLess(float(spans[0]), 1.0)                     # still thin
+        self.assertGreater(float(spans[1]), 1.0)                  # the curve shows as height
+
     def test_remove(self):
-        before = set(self.editor.weapons)
-        self.assertIn("second_knife", before)
-        result = self.editor.remove("second_knife")
-        self.assertNotIn("second_knife", self.editor.weapons)
+        draft = self.editor.new_draft({"donor": "weapon_knife_karambit"})
+        self.editor.build({"draft": draft["id"], "name": "Keep", "slug": "keep_knife", "size": 512})
+        draft = self.editor.new_draft({"donor": "weapon_knife_karambit"})
+        self.editor.build({"draft": draft["id"], "name": "Drop", "slug": "drop_knife", "size": 512})
+        result = self.editor.remove("drop_knife")
+        self.assertNotIn("drop_knife", self.editor.weapons)
         with open(self.mod_path("files", "scripts", "weapons.vdata_c"), "rb") as f:
             script = s2.KV3(s2.Resource.parse(f.read()).block("DATA")).decode()
-        self.assertNotIn("weapon_knife_second_knife", script)
-        self.assertIn("weapon_knife_test_knife", script)
-        self.assertFalse(os.path.exists(self.mod_path("files", "weapons", "models", "custom", "second_knife")))
-        self.assertEqual(result["weapons"][0]["slug"], "test_knife")
-        self.editor.remove("test_knife")
+        self.assertNotIn("weapon_knife_drop_knife", script)
+        self.assertIn("weapon_knife_keep_knife", script)
+        self.assertFalse(os.path.exists(self.mod_path("files", "weapons", "models", "custom", "drop_knife")))
+        self.assertEqual(result["weapons"][0]["slug"], "keep_knife")
+        # the last one out leaves no mod behind: no shared script, no items_game, no localization
+        self.editor.remove("keep_knife")
         self.assertEqual(self.editor.weapons, {})
         self.assertFalse(os.path.exists(self.mod_path("files", "scripts", "weapons.vdata_c")))
+        self.assertFalse(os.path.exists(self.mod_path("items_game.txt")))
 
 
 if __name__ == "__main__":
