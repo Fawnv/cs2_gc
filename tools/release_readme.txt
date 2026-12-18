@@ -16,6 +16,9 @@ REQUIREMENTS
 
 HOW TO RUN
 1. Extract this archive anywhere, just not into the game folder.
+   If included, open release\cs2_gc_launcher.exe for the graphical menu. Choose the first
+   option to play with mods or the second to play without them. No batch file is needed.
+   Alternatively, follow the batch file instructions below.
 2. If CS2 isn't in C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive,
    set CS2_ROOT at the top of run_cs2_gc.cmd and cleanup_cs2_folder.cmd.
 3. Run run_cs2_gc.cmd and keep its window open while you play. It puts cs2_gc.exe next to

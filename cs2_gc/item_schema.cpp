@@ -685,6 +685,16 @@ std::string_view ItemSchema::PaintKitNameToken(uint32_t paintKit) const
     return info ? std::string_view{ info->m_descriptionTag } : std::string_view{};
 }
 
+bool ItemSchema::HasItemDefinition(ItemDefIndex defIndex) const
+{
+    return m_itemInfo.find(defIndex) != m_itemInfo.end();
+}
+
+bool ItemSchema::HasPaintKit(uint32_t paintKit) const
+{
+    return PaintKitInfoById(paintKit) != nullptr;
+}
+
 std::string_view ItemSchema::ItemDefName(ItemDefIndex defIndex) const
 {
     auto it = m_itemInfo.find(defIndex);

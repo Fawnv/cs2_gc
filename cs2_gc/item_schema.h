@@ -179,6 +179,11 @@ public:
 
     const LootList *GetLootList(std::string_view name) const;
 
+    // whether this schema has the definition / the finish: CSForge items exist only while their mod
+    // is loaded, and the client crashes on an item it can't look up
+    bool HasItemDefinition(ItemDefIndex defIndex) const;
+    bool HasPaintKit(uint32_t paintKit) const;
+
     // painted guns, knives and gloves the loot lists can drop, one per def + paint kit, sorted
     // (the upgrader's targets)
     struct PaintedItem

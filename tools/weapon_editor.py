@@ -1110,7 +1110,7 @@ def _inventory_defs(path):
 
 # ------------------------------------------------------------------------ http
 
-def serve(editor, port, open_browser):
+def serve(editor, port, open_browser, managed=False):
     page_path = os.path.join(HERE, "weapon_editor.html")
     text_path = os.path.join(HERE, "weapon_editor_text.js")
 
@@ -1193,6 +1193,9 @@ def serve(editor, port, open_browser):
     except OSError:
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         print(f"port {port} is taken (another weapon_editor.py still running?)")
+    if managed:
+        import gui_tools
+        return gui_tools.serve(server)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"weapon editor: {url} (Ctrl+C to stop)")
     if open_browser:
@@ -1214,6 +1217,7 @@ def main():
     ap.add_argument("--mod-name", default="Custom weapons", help="mod name in mod.txt (for a new mod)")
     ap.add_argument("--port", type=int, default=13003)
     ap.add_argument("--no-browser", action="store_true", help="don't open the page")
+    ap.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
     cs2 = args.cs2 or find_cs2()
     if not cs2:
@@ -1222,7 +1226,7 @@ def main():
         print(f"no {args.data} yet, making it: the weapons go into mods\\{MOD_DIR} there")
     args.data = make_data(args.data)
     print(f"CS2: {cs2}\ndata: {args.data}")
-    serve(WeaponEditor(msm.Game(cs2), args.data, args.mod_name), args.port, not args.no_browser)
+    serve(WeaponEditor(msm.Game(cs2), args.data, args.mod_name), args.port, not args.no_browser, args.managed)
 
 
 if __name__ == "__main__":

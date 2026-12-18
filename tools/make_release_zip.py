@@ -47,6 +47,18 @@ def pack_windows(repo, source, exe_path, out_dir, base_name, commit):
     if os.path.exists(readme_path):
         entries.append(("README.txt", readme_path))
     entries.append(("release/cs2_gc.exe", exe_path))
+    release = os.path.dirname(exe_path)
+    gui = os.path.join(release, 'cs2_gc_launcher.exe')
+    if os.path.isfile(gui):
+        entries.append(('release/cs2_gc_launcher.exe', gui))
+        bundle = os.path.join(release, 'tools', 'gc_tools')
+        if os.path.isfile(os.path.join(bundle, 'gc_tools.exe')):
+            for root, _, files in os.walk(bundle):
+                for filename in sorted(files):
+                    path = os.path.join(root, filename)
+                    entries.append(('release/' + os.path.relpath(path, release).replace(os.sep, '/'), path))
+        else:
+            print('[Windows] No editor bundle. Run python tools/build_gui_tools.py for standalone tools.')
     for f in DATA_FILES:
         entries.append((f"release/cs2_gc/{f}", os.path.join(source, "examples", f)))
 
@@ -66,7 +78,7 @@ def pack_windows(repo, source, exe_path, out_dir, base_name, commit):
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for inside, path in entries:
             data = open(path, "rb").read()
-            if inside.endswith((".cmd", ".txt")) and not inside.startswith(("release/cs2_gc/editor/", "release/cs2_gc/mods/")):
+            if inside.endswith((".cmd", ".txt")) and not inside.startswith(("release/cs2_gc/editor/", "release/cs2_gc/mods/", "release/tools/")):
                 # Notepad and cmd.exe want CRLF
                 data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
             z.writestr(f"{name}/{inside}", data)

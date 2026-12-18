@@ -37,5 +37,8 @@ endif()
 
 add_subdirectory(cs2_gc)
 add_subdirectory(launcher)
+if(WIN32)
+    add_subdirectory(launcher_gui)
+endif()
 add_subdirectory(steamworks)
 add_subdirectory(tests)

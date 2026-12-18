@@ -22,6 +22,46 @@ constexpr uint32_t SlotUneqip = 0xffff;
 
 static AttributeDefIndex StickerAttributeForSlot(AttributeDefIndex defIndex, uint32_t slot);
 
+// CSForge items live in the item schema only while their mod is loaded. The client dereferences the
+// definition and the finish it gets, so an inventory item it can't look up (a custom weapon, a custom
+// skin) crashes it at startup. Such an item stays in inventory.txt and in the inventory editor, but
+// out of the socache until the mod is back.
+static bool ClientKnowsItem(const ItemSchema &itemSchema, const Item &item)
+{
+    if (!itemSchema.HasItemDefinition(item.DefIndex()))
+    {
+        return false;
+    }
+
+    if (item.HasAttribute(AttributeDefIndex::TexturePrefab))
+    {
+        // the finish is a float attribute (the schema's type for 6); a paint kit of 0 is "no finish"
+        uint32_t paintKit = 0;
+        for (const ItemAttribute &attribute : item.GetDesc().attributes)
+        {
+            if (attribute.DefIndex() != AttributeDefIndex::TexturePrefab)
+            {
+                continue;
+            }
+
+            if (const float *value = std::get_if<float>(&attribute.Value()))
+            {
+                paintKit = static_cast<uint32_t>(*value);
+            }
+            else if (const uint32_t *value = std::get_if<uint32_t>(&attribute.Value()))
+            {
+                paintKit = *value;
+            }
+
+            break;
+        }
+
+        return paintKit == 0 || itemSchema.HasPaintKit(paintKit);
+    }
+
+    return true;
+}
+
 // the attribute slot a sticker is stored in, from the weapon's sticker slot the client names
 static uint32_t StickerStorageSlot(const Item &item, uint32_t placedAt);
 
@@ -278,6 +318,12 @@ void Inventory::BuildSOCacheMessages(
             continue;
         }
 
+        // a mod's item while its mod is off: it isn't in the socache, so its changes aren't either
+        if (!ClientKnowsItem(m_itemSchema, *item))
+        {
+            continue;
+        }
+
         // keep items in the server socache even if they get unequipped later
         if (server && !item->HasEquips() && !state.items.contains(itemId))
         {
@@ -328,6 +374,12 @@ void Inventory::CollectEquipSlots(EquipSlotMap &out) const
 
     for (const auto &[itemId, item] : m_items)
     {
+        // the loadout can't point at an item the client doesn't have
+        if (!ClientKnowsItem(m_itemSchema, item))
+        {
+            continue;
+        }
+
         for (const ItemEquip &equip : item.GetDesc().equips)
         {
             out[{ equip.Class(), equip.Slot() }] = EquipSlotValue{ itemId, FromEnum(item.DefIndex()) };
@@ -642,6 +694,12 @@ void Inventory::BuildCacheSubscription(CMsgSOCacheSubscribed &message, int level
         for (const auto &pair : m_items)
         {
             if (server && !pair.second.HasEquips())
+            {
+                continue;
+            }
+
+            // a mod's item without its mod: sending it would crash the client
+            if (!ClientKnowsItem(m_itemSchema, pair.second))
             {
                 continue;
             }

@@ -438,6 +438,9 @@ def serve_cutter(args, track, kit, starts):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if getattr(args, "managed", False):
+        import gui_tools
+        return gui_tools.serve(server)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"cutter: {url} (Ctrl+C to stop)")
     if not args.no_browser:
@@ -463,6 +466,7 @@ def main():
     ap.add_argument("--slots", help="slot starts saved by the cutter (default <track>.slots.json, used if it exists)")
     ap.add_argument("--cutter", action="store_true", help="open the cutter page to place the slots on the waveform")
     ap.add_argument("--no-browser", action="store_true", help="with --cutter: just print the address")
+    ap.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--add-item", action="store_true", help="put the kit into inventory.txt (game must be closed)")
     args = ap.parse_args()
     args.data = os.path.abspath(args.data or default_data())

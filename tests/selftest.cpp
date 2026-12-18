@@ -578,6 +578,93 @@ int main(int argc, char **argv)
         CHECK(destroyed == 1, "clear slot -> %zu CSOEconEquipSlot destroyed", destroyed);
     }
 
+    printf("[mod items without their mod]\n");
+    {
+        // a custom weapon (45000) and a custom finish (20101) come from CSForge: with "mods" off the
+        // schema doesn't have them, and the client crashes on an item it can't look up. They stay in
+        // inventory.txt, but out of the socache until the mod is back.
+        constexpr uint64_t SteamId = 76561197960287930ull;
+        {
+            FILE *f = Platform::OpenFile(Platform::DataPath("inventory.txt").c_str(), "wb");
+            fprintf(f, "\"items\"\n{\n"
+                       "\t\"1\"\n\t{\n\t\t\"inventory\"\t\t\"1\"\n\t\t\"def_index\"\t\t\"7\"\n\t\t\"level\"\t\t\"1\"\n"
+                       "\t\t\"quality\"\t\t\"3\"\n\t\t\"flags\"\t\t\"0\"\n\t\t\"origin\"\t\t\"8\"\n\t\t\"in_use\"\t\t\"0\"\n"
+                       "\t\t\"rarity\"\t\t\"4\"\n\t\t\"attributes\"\n\t\t{\n\t\t\t\"6\"\t\t\"44\"\n\t\t\t\"7\"\t\t\"1\"\n"
+                       "\t\t\t\"8\"\t\t\"0.1\"\n\t\t}\n\t}\n"
+                       "\t\"2\"\n\t{\n\t\t\"inventory\"\t\t\"2\"\n\t\t\"def_index\"\t\t\"45000\"\n\t\t\"level\"\t\t\"1\"\n"
+                       "\t\t\"quality\"\t\t\"3\"\n\t\t\"flags\"\t\t\"0\"\n\t\t\"origin\"\t\t\"8\"\n\t\t\"in_use\"\t\t\"0\"\n"
+                       "\t\t\"rarity\"\t\t\"6\"\n\t}\n"
+                       "\t\"3\"\n\t{\n\t\t\"inventory\"\t\t\"3\"\n\t\t\"def_index\"\t\t\"7\"\n\t\t\"level\"\t\t\"1\"\n"
+                       "\t\t\"quality\"\t\t\"3\"\n\t\t\"flags\"\t\t\"0\"\n\t\t\"origin\"\t\t\"8\"\n\t\t\"in_use\"\t\t\"0\"\n"
+                       "\t\t\"rarity\"\t\t\"4\"\n\t\t\"attributes\"\n\t\t{\n\t\t\t\"6\"\t\t\"20101\"\n\t\t\t\"7\"\t\t\"1\"\n"
+                       "\t\t\t\"8\"\t\t\"0.1\"\n\t\t}\n\t}\n"
+                       "}\n");
+            fclose(f);
+        }
+
+        Inventory inventory{ SteamId };
+        CMsgSOCacheSubscribed cache;
+        inventory.BuildCacheSubscription(cache, 1, false);
+
+        std::vector<uint32_t> defs;
+        for (const auto &object : cache.objects())
+        {
+            if (object.type_id() != SOTypeItem)
+            {
+                continue;
+            }
+
+            for (const std::string &data : object.object_data())
+            {
+                CSOEconItem item;
+                item.ParseFromString(data);
+                defs.push_back(item.def_index());
+            }
+        }
+
+        bool hasReal = false, hasCustomWeapon = false, hasCustomFinish = false;
+        for (uint32_t def : defs)
+        {
+            hasReal = hasReal || def == 7;
+            hasCustomWeapon = hasCustomWeapon || def == 45000;
+        }
+        // item 3 is an AK-47 with a finish of the mod: same def, unknown paint kit. It's out too, so
+        // all that's left is item 1.
+        hasCustomFinish = defs.size() > 1;
+        printf("       %zu items in the socache, defs:", defs.size());
+        for (uint32_t def : defs)
+        {
+            printf(" %u", def);
+        }
+        printf("\n");
+
+        CHECK(hasReal, "an item of the schema is in the socache");
+        CHECK(!hasCustomWeapon, "a custom weapon the schema doesn't have stays out of the socache");
+        CHECK(!hasCustomFinish, "an item with a finish the schema doesn't have stays out of the socache");
+
+        Inventory reloaded{ SteamId };
+        (void)reloaded;
+        FILE *f = Platform::OpenFile(Platform::DataPath("inventory.txt").c_str(), "rb");
+        std::string text;
+        if (f)
+        {
+            char buffer[4096];
+            size_t got;
+            while ((got = fread(buffer, 1, sizeof(buffer), f)) > 0)
+            {
+                text.append(buffer, got);
+            }
+            fclose(f);
+        }
+        CHECK(text.find("45000") != std::string::npos && text.find("20101") != std::string::npos,
+            "inventory.txt still has the mod's items");
+
+        // with the mod's schema back (the same items in the same list), nothing is filtered
+        CHECK(schema.HasItemDefinition(ToEnum<ItemDefIndex>(7)), "schema knows the AK-47");
+        CHECK(!schema.HasItemDefinition(ToEnum<ItemDefIndex>(45000)), "schema doesn't have the custom weapon");
+        CHECK(!schema.HasPaintKit(20101), "schema doesn't have the custom finish");
+    }
+
     printf("[case rental]\n");
     {
         constexpr uint64_t SteamId = 76561197960287930ull;
