@@ -159,6 +159,8 @@ add_library(cs2_gc STATIC
     mod_util.cpp
     mod_version.cpp)
 
+target_sources(cs2_gc PRIVATE native_mods.cpp)
+
 if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_sources(cs2_gc PRIVATE platform_windows.cpp)
 else()

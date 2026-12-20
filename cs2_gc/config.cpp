@@ -39,6 +39,7 @@ void GCConfig::Load()
 
     // "custom_content" was the name of the experiment before CSForge (the mod loader)
     m_mods = config.GetNumber("mods", config.GetNumber("custom_content", m_mods ? 1 : 0)) != 0;
+    m_nativeMods = config.GetNumber("native_mods", m_nativeMods ? 1 : 0) != 0;
     m_panoramaFixes = config.GetNumber("panorama_fixes", m_panoramaFixes ? 1 : 0) != 0;
 
     std::string_view languages = config.GetString("mod_languages");

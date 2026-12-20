@@ -85,6 +85,10 @@
 // files. The CS2 folder isn't touched. See README, "CSForge". 0 = off
 "mods"	"0"
 
+// load DLL mods from cs2_gc\native_mods. DLLs run arbitrary native code, so keep this off
+// unless you trust every DLL in that folder. 0 = off
+"native_mods"	"0"
+
 // with "mods" on, CSForge also fixes the game's own Panorama scripts: right now a container with no
 // key to buy (opened during a match) gets a Close button instead of a popup that can't be closed.
 // The fix goes into the current script at every start. 0 = off (the upgrader is a mod now: mods\upgrader,

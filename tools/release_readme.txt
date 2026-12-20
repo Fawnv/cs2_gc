@@ -33,6 +33,7 @@ WHERE THINGS ARE
   release\cs2_gc\inventory.txt    your inventory (the game changes it)
   release\cs2_gc\inventory.txt.bak  the inventory as the last start read it
   release\cs2_gc\mods\             CSForge mods; install a mod's .zip in the editor's Mods tab
+  release\cs2_gc\native_mods\     optional Windows DLL mods (off by default)
   release\cs2_gc\gc_log.txt       the log, after the first start
   release\cs2_gc\editor\          the inventory editor page
 
@@ -40,6 +41,9 @@ MODS AND THE UPGRADER
 The CSForge mod loader and the built-in interface fixes (the Upgrader tab in the inventory,
 a Close button for the case window during a match) are turned on in config.txt with "mods" "1".
 Mods go into release\cs2_gc\mods\, README.md explains how to make them.
+The optional hello_native_mod.dll test is in release\cs2_gc\native_mods\; enable native_mods in
+launcher settings to run it. It writes hello_native_mod_loaded.txt next to itself. Leave native_mods
+off if you do not want to load DLLs.
 The upgrader's chances come from market.csgo.com prices. cs2_gc downloads the list at game start
 and keeps it in release\cs2_gc\prices_RUB.json.
 

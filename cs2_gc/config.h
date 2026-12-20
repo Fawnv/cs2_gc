@@ -40,6 +40,8 @@ public:
 
     // CSForge (mod loader): build cs2_gc\mods into a vpk and mount it in front of the game's, see mod_loader.h
     bool m_mods{ false };
+    // Native DLL mods in <data>\\native_mods; loading arbitrary code is opt-in.
+    bool m_nativeMods{ false };
     // CSForge's built-in fixes for the game's Panorama scripts (README, CSForge)
     bool m_panoramaFixes{ true };
     // localization files the mods' localization.txt gets merged into (resource/csgo_<lang>.txt)

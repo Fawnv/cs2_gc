@@ -453,7 +453,9 @@ class KV3:
             raw = bytearray(w.b1)
             n4, n8 = len(w.b4) // 4, len(w.b8) // 8
             raw += b"\0" * (_align(len(raw), n4, 4) - len(raw))
-            struct.pack_into("<I", w.b4, 0, len(self.strings))
+            # w.strings, not self.strings: a new key/value string added by the writer is already
+            # referenced by index, so the count has to include it (the v5 branch does the same)
+            struct.pack_into("<I", w.b4, 0, len(w.strings))
             raw += w.b4
             raw += b"\0" * (_align(len(raw), n8, 8) - len(raw))
             raw += w.b8

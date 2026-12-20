@@ -1,0 +1,14 @@
+// the prop spawn menu: JS put into the HUD money script, which is loaded with the HUD in a match.
+// the panel is made in the HUD root on the first Q; props are spawned with CS2's ent_create
+// server command (needs cheats, so the menu sends sv_cheats 1 first).
+"panorama"
+{
+	"menu"
+	{
+		"file"		"panorama/scripts/hud/hudmoney.vts_c"
+		"selector"	"panorama/prop_menu.selector.txt"
+		"mode"		"after"
+		"patchpoint"	"prop_menu.install"
+		"code"		"panorama/prop_menu.js"
+	}
+}

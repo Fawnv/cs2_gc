@@ -4,6 +4,7 @@
 #include <tlhelp32.h>
 #include <charconv>
 #include <cctype>
+#include <optional>
 
 namespace gui
 {
@@ -88,11 +89,14 @@ Text findGame()
 }
 
 // Read only top-level scalar keys. Preserve comments, whitespace and nested blocks byte-for-byte.
-static bool configure(std::string &text, bool mods, int &port)
+static bool configure(std::string &text, std::optional<bool> mods, std::optional<bool> nativeMods,
+                      int &port, bool *configuredNativeMods = nullptr)
 {
     if (text.find('\0') != std::string::npos) return false;
     size_t i = text.starts_with("\xef\xbb\xbf") ? 3 : 0;
     size_t modsAt = std::string::npos, modsSize = 0;
+    size_t nativeAt = std::string::npos, nativeSize = 0;
+    bool currentNativeMods = false;
     int depth = 0, editor = 1;
     port = 13001;
     std::string_view key;
@@ -137,6 +141,13 @@ static bool configure(std::string &text, bool mods, int &port)
             modsAt = begin;
             modsSize = token.size();
         }
+        else if (!depth && key == "native_mods")
+        {
+            if (nativeAt != std::string::npos) return false;
+            nativeAt = begin;
+            nativeSize = token.size();
+            currentNativeMods = token == "1";
+        }
         else if (!depth && (key == "inventory_editor" || key == "inventory_editor_port"))
         {
             int &dest = key == "inventory_editor" ? editor : port;
@@ -147,8 +158,17 @@ static bool configure(std::string &text, bool mods, int &port)
     }
     if (depth || value) return false;
     if (!editor || port < 1 || port > 65535) port = 0;
-    if (modsAt == std::string::npos) text += mods ? "\r\n\"mods\" \"1\"\r\n" : "\r\n\"mods\" \"0\"\r\n";
-    else text.replace(modsAt, modsSize, mods ? "1" : "0");
+    if (configuredNativeMods) *configuredNativeMods = currentNativeMods;
+    if (mods)
+    {
+        if (modsAt == std::string::npos) text += *mods ? "\r\n\"mods\" \"1\"\r\n" : "\r\n\"mods\" \"0\"\r\n";
+        else text.replace(modsAt, modsSize, *mods ? "1" : "0");
+    }
+    if (nativeMods)
+    {
+        if (nativeAt == std::string::npos) text += *nativeMods ? "\r\n\"native_mods\" \"1\"\r\n" : "\r\n\"native_mods\" \"0\"\r\n";
+        else text.replace(nativeAt, nativeSize, *nativeMods ? "1" : "0");
+    }
     return true;
 }
 
@@ -167,6 +187,28 @@ static bool saveConfig(const Text &path, const std::string &before, const std::s
         ReplaceFileW(path.c_str(), temp.c_str(), backup.c_str(), 0, nullptr, nullptr)) return true;
     DeleteFileW(temp.c_str());
     return false;
+}
+
+void loadNativeMods()
+{
+    std::string text;
+    if (!readText(app.data + L"\\config.txt", text)) return;
+    int port{};
+    configure(text, std::nullopt, std::nullopt, port, &app.nativeMods);
+}
+
+bool setNativeMods(bool enabled)
+{
+    if (app.game.process || app.build.process) return false;
+    const Text path = app.data + L"\\config.txt";
+    std::string before;
+    if (!readText(path, before)) return false;
+    std::string after = before;
+    int port{};
+    if (!configure(after, std::nullopt, enabled, port) ||
+        (after != before && !saveConfig(path, before, after))) return false;
+    app.nativeMods = enabled;
+    return true;
 }
 
 static bool clientRunning()
@@ -196,8 +238,8 @@ void Session::launch(bool enable)
     std::string before;
     if (!readText(config, before)) return error(W(L"Не удалось прочитать:\n", L"Couldn't read:\n") + config);
     auto after = before;
-    if (!configure(after, enable, port)) return error(W(L"Проверьте формат config.txt и дубликаты ключа mods.",
-                    L"Check the format of config.txt and duplicate \"mods\" keys."));
+    if (!configure(after, enable, app.nativeMods, port)) return error(W(L"Проверьте формат config.txt и дубликаты ключей mods/native_mods.",
+                    L"Check config.txt format and duplicate mods/native_mods keys."));
     copy = bin + L"\\cs2_gc.exe";
     if (!CopyFileW(exe.c_str(), copy.c_str(), TRUE))
         return error(W(L"Не удалось создать временную копию клиента:\n", L"Couldn't put a temporary copy of the client there:\n") +

@@ -107,6 +107,7 @@ See [examples/config.txt](examples/config.txt) (it becomes `release\cs2_gc\confi
 | `ranks` | Competitive, Wingman and Premier rank and wins |
 | `player_level`, `player_cur_xp` | level and XP of a new inventory; after that they're kept in `inventory.txt` |
 | `mods` | `1` turns on CSForge, the built-in interface fixes and the mods, the upgrader among them |
+| `native_mods` | `1` loads Windows DLL mods from `cs2_gc\native_mods`; off by default, and the launcher asks for confirmation before enabling |
 | `panorama_fixes` | the built-in interface fixes, on by default when mods are on |
 | `match_xp` | XP for matches with bots and on community servers |
 | `upgrader_prices`, `upgrader_prices_hours` | the upgrader's price list currency (`RUB`, `USD`, `EUR`, or `off`) and how often it's refreshed |
@@ -117,6 +118,8 @@ See [examples/config.txt](examples/config.txt) (it becomes `release\cs2_gc\confi
 ## Mods (CSForge)
 
 CSForge builds every enabled mod into one VPK at game start (`cs2_gc\mods\_build\csforge_dir.vpk`) and mounts it in front of the game's own files from inside the process. The game folder isn't touched. Turn it on with `"mods" "1"`. If the game crashes with mods, set it back to `0`; if something goes wrong loading a specific mod, the Mods tab and `CSForge:` lines in `gc_log.txt` name it.
+
+On Windows, native DLL mods can be placed directly in `cs2_gc\native_mods`. They are loaded only with `"native_mods" "1"` (off by default); the launcher presents a virus warning before enabling them. When disabled, DLLs are skipped and logged. DLLs execute arbitrary code inside the game process; only use files from sources you trust. This setting is independent of `mods`.
 
 A mod is a folder in `cs2_gc\mods\`:
 

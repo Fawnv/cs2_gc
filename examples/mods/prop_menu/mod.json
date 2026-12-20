@@ -1,0 +1,10 @@
+{
+  "id": "prop_menu",
+  "name": "Prop Spawn Menu",
+  "author": "Idris",
+  "version": "0.2.1",
+  "description": "GMod-style Q menu for spawning props. Offline / local server with sv_cheats; nothing else.",
+  "api": 1,
+  "enabled": true,
+  "priority": 0
+}

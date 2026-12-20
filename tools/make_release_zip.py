@@ -75,6 +75,10 @@ def pack_windows(repo, source, exe_path, out_dir, base_name, commit):
             path = os.path.join(root, f)
             entries.append(("release/cs2_gc/editor/" + os.path.relpath(path, editor).replace(os.sep, "/"), path))
 
+    native_test = os.path.join(release, "cs2_gc", "native_mods", "hello_native_mod.dll")
+    if os.path.isfile(native_test):
+        entries.append(("release/cs2_gc/native_mods/hello_native_mod.dll", native_test))
+
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for inside, path in entries:
             data = open(path, "rb").read()
