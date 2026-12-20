@@ -1,9 +1,21 @@
-# cs2_gc
+# cs2_gc 2.0.0
 
 > [!WARNING]
 > cs2_gc always runs the game with `-insecure`: VAC is off and official servers won't let you in. It is not affiliated with or endorsed by Valve. Use it at your own risk, ideally on a secondary Steam account.
 
 In Valve games, the Game Coordinator (GC) is the backend service behind inventories, loadouts, cases, stickers and ranks. cs2_gc is a port of [csgo_gc](https://github.com/mikkokko/csgo_gc) to Counter-Strike 2. It redirects the game's GC traffic to an implementation that runs inside the game process, so everything works offline and locally. Your inventory lives in `cs2_gc\inventory.txt`.
+
+Version **2.0.0** is the CSForge 2.0 release: the mod loader grows into a full local mod platform with a versioned manifest, declarative content, a Lua 5.4 runtime, GC events, the Panorama SDK, a project CLI and a mod index. Existing inventories, mods and the original `run_cs2_gc.cmd` / `run_cs2_gc.sh` workflow keep working.
+
+## What's new in 2.0.0
+
+- **Manifest v2 (`mod.json`):** semver versions, `api` and `game_build` compatibility checks, `depends`, `optional_depends`, `conflicts`, ordering with `load_after` / `load_before`, deterministic cycle detection and per-mod problems in the Mods tab. The old `mod.txt` is still read as a fallback.
+- **Declarative content (`content.json`):** paint kits, music kits, stickers, charms, cases, sounds, HUD scripts, bot profiles and localization entries, with `"id": "auto"` allocation, schema writing, resource/loot validation and inventory fallbacks.
+- **GC event bus:** `on_gc_message`, `on_item_created`, `on_item_changed`, `on_purchase`, `on_case_opened`, `on_craft`, `on_match_end`, `on_inventory_load`, `on_inventory_save`, `on_store_price` and `on_bridge`, usable from Lua or `events.json`.
+- **Lua 5.4 runtime:** sandboxed per-mod scripts in `scripts\*.lua` with `csforge.inventory`, `csforge.storage`, timers, JSON, event handlers and hot reload, with instruction limits and isolated errors.
+- **Panorama SDK:** `before` / `after` / `replace` / `override_method` patches, selector and patchpoint targeting, per-patch `game_build` ranges, `@csforge:` placeholders and the JS↔GC bridge (`@csforge:bridge_js@`).
+- **CSForge CLI and index:** `new`, `build`, `pack`, `run`, `watch`, `doctor`, `ids`, `publish`, `install` and `site`, a JSON Schema for `mod.json`, a CI workflow template, checksum-verified installs from an index, and a static catalogue in `webe/csforge/`.
+- **Windows GUI launcher:** `cs2_gc_launcher.exe` starts CS2 with or without mods, edits settings, opens the inventory and asset editors, sets bot difficulty and packs mods. Linux has no GUI launcher and keeps using `run_cs2_gc.sh`.
 
 ## Features
 
@@ -14,19 +26,21 @@ In Valve games, the Game Coordinator (GC) is the backend service behind inventor
 - **Terminals** (Genesis, Dead Hand), Sticker Slabs, tournament items (viewer passes, souvenir tokens) and inspect links for your own items
 - **Ranks:** Competitive, Wingman and Premier CS Rating, set in the config
 - **Web inventory editor** served by the GC: add anything from a catalogue of the whole game, edit items you have (rarity, quality, wear, pattern, StatTrak counter, name tag), changes show up in game right away. Custom skins, stickers and music from loaded CSForge mods are added automatically and can be filtered with *Custom only*
-- **CSForge mod loader:** custom skins, music kits, sounds, intro video and texts, or any game file replaced, without touching the game folder
+- **CSForge 2.0 mod loader:** custom skins, music kits, sounds, intro video and texts, Lua scripts, GC-side logic, events and Panorama patches, or any game file replaced, without touching the game folder
+- **CSForge project tools:** manifest/content validation, zip packing, live sync, index publishing and verified installs with dependency resolution
 - **Upgrader:** an inventory tab where skins, cases, capsules, music kits, stickers, charms and other market-priced items go in for a chance at a pricier one, with chances from real market prices
 - **Dedicated server** on Windows, no Steam client needed (experimental)
-- **Linux support:** native x64 build with GCC/Clang, `cs2_gc_launcher`, Steam Runtime compatibility
+- **Windows GUI launcher:** `cs2_gc_launcher.exe` for launching, settings, editors and bot difficulty
+- **Linux support:** native x64 build with GCC/Clang, `cs2_gc_launcher`, Steam Runtime compatibility, no GUI launcher — start it with the `run_cs2_gc.sh` script
 
 > [!NOTE]
-> Most of this is checked in game on Windows and fully verified on Linux via offline self-test. A few newer parts (terminals, StatTrak swaps, Sticker Slabs, tournament items, XP for matches, sound and intro mods, the upgrader's market prices) have so far only been checked by the offline self-test. Weekly missions and matchmaking are not implemented.
+> Most inventory features are checked in game on Windows and fully verified on Linux via offline self-test. CSForge 2.0 (manifest/dependency resolution, declarative content, Lua runtime, GC events, Panorama patchpoints, index install) is covered by the offline self-test; a few newer parts (terminals, StatTrak swaps, Sticker Slabs, tournament items, XP for matches, sound and intro mods, some asset editors) have so far only been checked by the offline self-test. Weekly missions and matchmaking are not implemented.
 
 ## Safety
 
-- The game always starts with `-insecure`. The launcher restarts itself with it if it's missing and refuses `-trusted`. A local server can't become secure either (`BSecureAllowed` returns false, the secure flag is stripped from `InitGameServer`).
+- The game always starts with `-insecure`. The entry point restarts itself with it if it's missing and refuses `-trusted`. A local server can't become secure either (`BSecureAllowed` returns false, the secure flag is stripped from `InitGameServer`).
 - Game files are never modified. cs2_gc only reads the game's DLLs and `pak01_dir.vpk`. Everything it writes (config, inventory, log, mods) stays in its own `cs2_gc\` data folder.
-- CS2 only starts when the launcher sits next to the game engine (`game\bin\win64\` on Windows or `game/bin/linuxsteamrt64/` on Linux). `run_cs2_gc.cmd` / `run_cs2_gc.sh` copy the launcher only while you play and remove it, along with any crash dumps, when the game exits. `cleanup_cs2_folder.cmd` / `cleanup_cs2_folder.sh` do the same cleanup on demand and check that nothing named `cs2_gc*` is left.
+- CS2 only starts when the entry point sits next to the game engine (`game\bin\win64\` on Windows or `game/bin/linuxsteamrt64/` on Linux). `run_cs2_gc.cmd` / `run_cs2_gc.sh` copy the launcher only while you play and remove it, along with any crash dumps, when the game exits. The Windows GUI launcher uses the same copy-and-cleanup mechanism. `cleanup_cs2_folder.cmd` / `cleanup_cs2_folder.sh` do the same cleanup on demand and check that nothing named `cs2_gc*` is left.
 - Launching CS2 from Steam as usual gives you the normal game with VAC. cs2_gc doesn't hook into it.
 
 ## Installation
@@ -35,30 +49,32 @@ In Valve games, the Game Coordinator (GC) is the backend service behind inventor
 
 1. Requirements: Windows 10 or 11 (x64), Steam running, CS2 installed.
 2. Download the latest zip from the [releases page](../../releases/latest) and extract it anywhere outside the game folder.
-3. If CS2 isn't in `C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive`, set `CS2_ROOT` at the top of `run_cs2_gc.cmd` and `cleanup_cs2_folder.cmd`.
-4. Run `run_cs2_gc.cmd` and keep its window open while you play. Launch options are passed on to the game, e.g. `run_cs2_gc.cmd -novid -console`.
+3. If CS2 isn't in `C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive`, use the GUI launcher's settings to choose the game folder, or set `CS2_ROOT` at the top of `run_cs2_gc.cmd` and `cleanup_cs2_folder.cmd`.
+4. Start the game in one of two ways:
+   - **GUI launcher (recommended):** run `release\cs2_gc_launcher.exe` and press *Play with mods* or *Play without mods*. From the same window you can open the inventory editor, Skin Editor, Weapon Editor, music cutter, bot difficulty, pack a mod to ZIP, open the mods folder, edit `config.txt` and choose the language. Keep the launcher open while playing; it closes the game and editors together.
+   - **Script:** run `run_cs2_gc.cmd` and keep its window open while you play. Launch options are passed on to the game, e.g. `run_cs2_gc.cmd -novid -console`.
 5. If the window was closed early or the game crashed, run `cleanup_cs2_folder.cmd`.
 
-The log is in `release\cs2_gc\gc_log.txt` and in the game console (`[GC]` lines).
+The log is in `release\cs2_gc\gc_log.txt` and in the game console (`[GC]` lines). The GUI launcher stores its own settings in `launcher.ini` next to the exe.
 
 ### Linux
 
+There is no GUI launcher on Linux: the release archive ships the native binary and you start it through the original `run_cs2_gc.sh` script.
+
 1. Requirements: x86_64 Linux (Ubuntu 22.04+, Debian 12+, Fedora, Arch, SteamOS), Steam running, native CS2 installed.
-2. Install build dependencies:
-   ```bash
-   sudo apt update && sudo apt install -y build-essential cmake ninja-build \
-       libprotobuf-dev protobuf-compiler libmbedtls-dev libwebsockets-dev
-   ```
-3. Build:
-   ```bash
-   chmod +x build.sh run_cs2_gc.sh cleanup_cs2_folder.sh
-   ./build.sh
-   ```
-4. Run:
+2. Extract the Linux archive somewhere outside the game folder and run:
    ```bash
    ./run_cs2_gc.sh -novid -console
    ```
-5. Offline self-test:
+   If CS2 isn't in a default Steam library, set `CS2_ROOT` or edit `run_cs2_gc.sh` and `cleanup_cs2_folder.sh`. Keep the terminal open while playing.
+3. Build from source (optional):
+   ```bash
+   sudo apt update && sudo apt install -y build-essential cmake ninja-build \
+       libprotobuf-dev protobuf-compiler libmbedtls-dev libwebsockets-dev
+   chmod +x build.sh run_cs2_gc.sh cleanup_cs2_folder.sh
+   ./build.sh
+   ```
+4. Offline self-test:
    ```bash
    ./build_linux/tests/cs2_gc_selftest "$HOME/.steam/steam/steamapps/common/Counter-Strike Global Offensive" /tmp/cs2_gc_test
    ```
@@ -70,7 +86,7 @@ While the game is running, open http://127.0.0.1:13001/ (or `open_editor.cmd`) a
 - **Catalogue:** every item of the current game (weapons and their finishes, knives, gloves, stickers, charms, music kits, graffiti, patches), searchable by name, internal name or id. *Add to inventory* puts it straight into the game. `tools/gen_invedit_catalog.py --lang <language>` makes it with the names of another game language.
 - **Custom only:** finishes, stickers and music kits from the mods loaded in this game session, including skins made with `tools/skin_editor.py`. The GC builds a separate snapshot from the mods that actually loaded, so skipped ids and disabled mods aren't shown. Restart CS2 after adding a skin, then refresh the page; grenade and C4 skins replace a shared material and can't be added as separate inventory items.
 - **Edit item:** for an item you have, change its rarity, quality (including the ★ of knives), wear and pattern seed, the StatTrak counter and the name tag.
-- **Mods:** turn CSForge mods on and off and change their load order. Takes effect at the next game start.
+- **Mods:** turn CSForge mods on and off, change their priority, read per-mod errors and warnings, install a mod from a `.zip` (a `mod.json` or legacy `mod.txt` archive; or drop it on the tab), and delete one (it moves to `cs2_gc\mods\_trash`). *Update from index:* reads a local `index.json`, compares installed versions and fetches newer archives from their `url`. Takes effect at the next game start.
 
 Changes are saved to `inventory.txt`. `"inventory_editor_port"` sets the port. To connect another csgo_gc editor, set `"inventory_editor_origin"` to the `Origin` it provides.
 
@@ -91,40 +107,102 @@ See [examples/config.txt](examples/config.txt) (it becomes `release\cs2_gc\confi
 | `match_xp` | XP for matches with bots and on community servers |
 | `upgrader_prices`, `upgrader_prices_hours` | the upgrader's price list currency (`RUB`, `USD`, `EUR`, or `off`) and how often it's refreshed |
 | `inventory_editor_port` | the editor's port, 13001 by default |
+| `mod_languages` | extra languages whose game resource file gets the mods' `localization.txt` (the game's own language is always added) |
 | `log_output` | 0 nothing, 1 the game console, 2 the console and `gc_log.txt` |
 
 ## Mods (CSForge)
 
-CSForge builds every enabled mod into one VPK at game start (`cs2_gc\mods\_build\csforge_dir.vpk`) and mounts it in front of the game's own files from inside the process. The game folder isn't touched. Turn it on with `"mods" "1"`. If the game crashes with mods, set it back to `0`.
+CSForge builds every enabled mod into one VPK at game start (`cs2_gc\mods\_build\csforge_dir.vpk`) and mounts it in front of the game's own files from inside the process. The game folder isn't touched. Turn it on with `"mods" "1"`. If the game crashes with mods, set it back to `0`; if something goes wrong loading a specific mod, the Mods tab and `CSForge:` lines in `gc_log.txt` name it.
 
-A mod is a folder in `cs2_gc\mods\`, every file in it is optional:
+A mod is a folder in `cs2_gc\mods\`:
 
 ```
 cs2_gc\mods\<mod>\
-  mod.txt                  "mod" { "name" "..." "author" "..." "version" "..." "enabled" "1" "priority" "0" }
-  items_game.txt           "items_game" { "paint_kits" { ... } "music_definitions" { ... } ... }
-  localization.txt         "lang" { "Tokens" { "PaintKit_my_skin_Tag" "My skin" } }
-  localization_<lang>.txt  the same for one language
-  items_game_override.txt  changes to entries the schema already has, merged deep
-  items_extra.txt          schema sections only the GC reads (a case's knives)
-  panorama.txt             your code put into the game's interface scripts
+  mod.json                 manifest v2: id, version, api, dependencies, game_build, enabled, priority
+  mod.txt                  old KeyValues manifest, read as a fallback when mod.json is absent
+  content.json             declarative content entries (paint kits, stickers, cases, ...)
+  events.json              GC event handlers with built-in actions
+  scripts\*.lua            Lua 5.4 scripts with access to csforge.*
+  items_game.txt           "items_game" { "paint_kits" { ... } ... } appended to the schema
+  localization.txt         "lang" { "Tokens" { ... } } texts; localization_<lang>.txt for one language
+  items_game_override.txt  deep changes to entries the schema already has
+  items_extra.txt          schema sections only the GC reads (e.g. a case's knife list)
+  panorama.txt             Panorama SDK patches: selectors, patchpoints, mode and code
   files\...                compiled game files (.vtex_c, .vsnd_c, .vmdl_c...) at their game paths
 ```
 
-- `items_game.txt` sections are appended to the game's schema. Ids the game or an earlier mod already has are skipped (duplicates crash the client), existing entries can't be changed.
+### Manifest v2 (`mod.json`)
+
+`mod.json` is validated against [schemas/mod.schema.json](schemas/mod.schema.json). Unknown fields are ignored with a warning in `gc_log.txt`.
+
+| Field | What it does |
+|---|---|
+| `id` | unique mod id used by dependencies, conflicts and ordering; defaults to the folder name |
+| `name`, `author`, `version`, `description` | shown in the Mods tab; `version` is 1-4 dot-separated numbers, required for publishing |
+| `api` | CSForge API version the mod was built for; cs2_gc exposes API **1**, newer mods are refused with a message and other mods keep loading |
+| `enabled`, `priority` | load switch and tie-breaker; higher priority wins conflicting files and loads later |
+| `game_build` | range matched against `PatchVersion` in `game\csgo\steam.inf`, e.g. `>=1.42.0 <1.43.0` |
+| `depends`, `optional_depends` | required and optional mod ids with optional version ranges; a missing or disabled required dependency blocks the mod |
+| `conflicts` | mods that cannot load together; when versions match both sides are blocked |
+| `load_after`, `load_before` | ordering constraints; a cycle is reported as an error |
+
+Ranges use `=`, `>`, `>=`, `<`, `<=`, `^`, `~`, `1.2.*`, `*`, spaces or commas for AND and `||` for OR. Missing dependencies, version/API/game-build mismatches, conflicts and ordering cycles are reported per mod. The Mods tab shows every mod's version, author, files, tags, lost file overrides and problem list; `CSForge:` lines in `gc_log.txt` repeat the same details.
+
+- `items_game.txt` sections are appended to the game's schema. Ids the game or an earlier mod already has are skipped (duplicates crash the client); existing entries can't be changed.
 - `localization.txt` tokens are added to every language in `"mod_languages"` (English and Russian by default) and replace existing ones, so anything in the game can be renamed.
 - For the same path in `files\`, the mod with the higher `priority` wins. Mods load by priority, then by folder name.
 - `items_game_override.txt` changes what's there already, at any depth: a text replaces the text at the same place, a block adds to the block there. For example, `"client_loot_lists" { "crate_community_33_ancient" { "[my_kit]weapon_ak47" "1" } }` puts a skin into the Kilowatt Case.
 - `items_extra.txt` has schema sections only the GC reads, like a case's knife list (the game keeps its own the same way).
-- `panorama.txt` puts code into a compiled script: `"panorama" { "1" { "file" "panorama/scripts/mainmenu.vts_c" "anchor" "anchor.js" "code" "code.js" } }` inserts `code.js` in front of the text of `anchor.js`, which must be in the script exactly once.
 - A `*_c` file whose header isn't a compiled Source 2 file's is left out, the game could crash on it. The mods' texts always go into the game's own language too (`-language`, or what Steam set for CS2).
-- `CSForge:` lines in `gc_log.txt` list the mods, conflicts, skipped ids and the built VPK. The Mods tab of the inventory editor shows every mod's errors and warnings from the build, installs a mod from a `.zip` (the button, or drop it on the tab) and deletes one (it goes to `cs2_gc\mods\_trash`).
+
+### Declarative content (`content.json`)
+
+Most mods don't need to write KeyValues by hand. `content.json` has an `entries` array; supported types are `paint_kit`, `music_kit`, `sticker`, `keychain`, `case`, `sound`, `hud`, `bot_profile` and `localization`. An entry can use `"id": "auto"` to get the next free id at build time. Paint kits, stickers, cases, charms and music kits are written into `items_game.txt`; cases build loot lists from their referenced paint kits and weapons; localization merges tokens; sounds and HUD files go into `files/`; bot profiles set `cfg/gamemode_<mode>_server.cfg`. Invalid resources, duplicate ids and unknown references are reported in the mod's problems.
+
+### GC events (`events.json`)
+
+Handlers react to GC activity with built-in actions: `cancel`, `set_number`, `add_number`, `set_string` and `replace_string`. Events include `on_gc_message`, `on_item_created`, `on_item_changed`, `on_purchase`, `on_case_opened`, `on_craft`, `on_match_end`, `on_inventory_load`, `on_inventory_save`, `on_store_price` and `on_bridge`. Example:
+
+```json
+{
+  "handlers": [
+    { "event": "on_case_opened", "priority": 5,
+      "actions": [ { "type": "set_number", "field": "item_def_index", "value": 4001 } ] }
+  ]
+}
+```
+
+### Lua scripting (`scripts\*.lua`)
+
+Each mod gets its own Lua 5.4 environment. Scripts can log, emit and listen for GC events, run timers, read and write inventory, grant XP and store JSON in `mods\_state\<folder>.json` (separate from the mod folder and kept across reloads). Globals such as `os`, `io`, `debug`, `package`, `dofile`, `loadfile`, `load`, `require`, `print` and `warn` are blocked; each call has an instruction limit, errors are isolated to the mod, inventory changes inside event handlers are refused (use `csforge.after(0, fn)`), and saved Lua files are hot-reloaded. The complete function reference, sandbox list and event list is in [docs/CSForge_API.md](docs/CSForge_API.md). `examples\mods\lua_weekly` is a runnable example.
+
+### Panorama SDK (`panorama.txt`)
+
+`panorama.txt` inserts code into compiled interface scripts before the game's UI loads. A patch names a `file`, an optional `selector` (a JS function such as `function _Init`) or `anchor`, a `patchpoint`, a `mode` (`before`, `after`, `replace` or `override_method`), an optional `game_build` range and the `code` file. `@csforge:game_version@` is replaced with the current game version, `@csforge:bridge_js@` inserts the JS↔GC bridge helper (`CsforgeBridge`) and `@csforge:...@` placeholders expose GC-side data. Conflicting patches are reported per mod. `mods\upgrader` is the reference mod for Panorama + GC code.
+
+### CSForge CLI, index and publishing
+
+`tools/csforge.py` manages mod projects from a checkout and runs on the Python standard library:
+
+| Command | What it does |
+|---|---|
+| `new <id> [--template lua\|empty]` | create a project with `mod.json`, `.gitignore`, `README.md` and an optional Lua starter |
+| `build` / `pack [project]` | validate the project and create an installable zip in `dist/` with its sha256; sources and previews only with `--with-sources` |
+| `run [project]` | deploy into the data folder (`--data`, default `release\cs2_gc`), enable mods in `config.txt` and start CS2 through the run script; `--no-launch`, `--watch`, `--game-arg` |
+| `watch [project]` | sync edits into the data folder (`--interval`, `--once`) |
+| `doctor [project]` | check CS2, `steam.inf`, binaries, config, manifest, dependencies, ordering, Panorama selectors, events, content references and Lua usage; `--project-only`, `--strict`, `--json` for CI |
+| `ids [project...]` | list `content.json` ids and find duplicates or auto-id conflicts |
+| `publish [project]` | pack the mod and add its version, dependencies, game_build, size and sha256 to `dist/index.json` (`--index`, `--base-url`, `--signature`) |
+| `install <id>` | resolve an index (file or URL), pick the newest compatible version, resolve semver dependencies, verify sha256 and size, safely unpack the zip, validate the manifest/id/version/api and move replaced ids to `_trash`; `--dry-run`, `--no-deps`, `--force`, `--version`, `--data`, `--index` |
+| `site --index ... --out ...` | render a static catalogue and per-mod pages from an index |
+
+The in-game Mods tab updates installed mods from a local `index.json` using the `url` in its version entries. The static catalogue lives in `webe/csforge/` (`#mod/<id>` pages with versions, dependencies, conflicts, checksums and downloads). A CI workflow template is in `templates/ci/github-workflows-mod.yml`.
 
 Compile your assets with the free CS2 Workshop Tools (`resourcecompiler`). Use ids above 10100 for paint kits and above 110 for music kits.
 
 ### Mod tools
 
-All of them work without the Workshop Tools. They only read the game folder and write mods into the data folder: `--data release\cs2_gc` by default, and before a build (no `release\` yet) `_data` next to the tools, made on first use.
+The asset tools below work without the Workshop Tools. They only read the game folder and write mods into the data folder: `--data release\cs2_gc` by default, and before a build (no `release\` yet) `_data` next to the tools, made on first use. Use `tools/csforge.py` above for project scaffolding, validation, packing, running, watching, publishing and installing.
 
 Needs `pip install numpy pillow` for the skin, sticker and case tools and the skin editor.
 
@@ -141,7 +219,7 @@ Needs `pip install numpy pillow` for the skin, sticker and case tools and the sk
 | `tools/make_sticker_mod.py` | a sticker from any picture: paper, holo, glitter, foil or gold (`--finish`; `--mask` limits holo and glitter to the white of a mask), with its inventory icon. Also the skin editor's "Stickers" window: pick, drop or paste a picture, pick the finish, build. The finishes are switches of the game's sticker shader, so each starts from a game sticker that has it and gets textures made from your picture |
 | `tools/weapon_editor.py` | a custom knife from a compiled `.vmdl_c` model or an `.obj` / `.glb` / `.gltf`, and a texture, borrowing a game knife's animations and numbers |
 | `tools/weapon_model.py` | turns an `.obj` / `.glb` / `.gltf` into the compiled weapon model the editor uses (also its own command line) |
-| `tools/pack_mod.py` | packs a mod into a `.zip` the Mods tab installs |
+| `tools/pack_mod.py` | packs a mod into a `.zip` the Mods tab installs (also `tools/csforge.py build`) |
 | `tools/renumber_mod.py` | gives a mod free ids where the game or an earlier mod has its ids (`--move-items` moves the inventory's items too) |
 
 The tools convert other audio formats to MP3 with ffmpeg, or with the codecs built into Windows when ffmpeg isn't installed.
@@ -195,7 +273,7 @@ The mod `mods\upgrader`, which comes with cs2_gc (needs `"mods" "1"`, turn it of
 
 The roll happens in the GC, with the same prices the window shows. The won item stays hidden until the wheel stops.
 
-The window is the mod's JavaScript (`mods\upgrader\panorama\`), put into the inventory scripts through its `panorama.txt`, so it can be changed without building cs2_gc. The GC fills in the catalog (`@csforge:upgrader_catalog@`) and does the bets, so the mod says `"needs" "upgrader 2"`: a copy made for another version of cs2_gc isn't applied at all, and the Mods tab says so. `build.cmd` refreshes the mod in `release\cs2_gc\mods` and keeps your `mod.txt` (on/off, priority).
+The window is the mod's JavaScript (`mods\upgrader\panorama\`), put into the inventory scripts through its `panorama.txt`, so it can be changed without building cs2_gc. The GC fills in the catalog (`@csforge:upgrader_catalog@`) and does the bets. `build.cmd` refreshes the built-in mod in `release\cs2_gc\mods` and keeps your `enabled` and `priority` settings in `mod.json`.
 
 ## Building
 
@@ -207,7 +285,7 @@ Requires Visual Studio 2022 with the C++ workload, which includes CMake and vcpk
 build.cmd
 ```
 
-The first build takes 20-30 minutes while vcpkg builds protobuf, mbedtls and libwebsockets. The result is in `release\`, and rebuilding never overwrites your `config.txt` and `inventory.txt`.
+The first build takes 20-30 minutes while vcpkg builds protobuf, mbedtls and libwebsockets. The result is in `release\`: `cs2_gc.exe`, the GUI launcher `cs2_gc_launcher.exe`, the built-in mods and editor. Rebuilding never overwrites your `config.txt` and `inventory.txt`. `python tools\build_gui_tools.py` produces the standalone editor bundle in `release\tools\gc_tools` that packaging bundles with the GUI launcher.
 
 ### Linux
 
@@ -225,7 +303,7 @@ chmod +x build.sh run_cs2_gc.sh cleanup_cs2_folder.sh
 ./build.sh
 ```
 
-Output is placed in `release_linux/` (`cs2_gc_launcher`, `cs2_gc/...`).
+Output is placed in `release_linux/` (`cs2_gc_launcher`, `cs2_gc/...`). Linux has no GUI launcher; start it with `./run_cs2_gc.sh`.
 
 ### Packaging Releases
 
@@ -233,11 +311,11 @@ Output is placed in `release_linux/` (`cs2_gc_launcher`, `cs2_gc/...`).
 - **Linux (.tar.gz and .zip):** `./build.sh --package` (or `python3 tools/make_release_zip.py --bin release_linux/cs2_gc_launcher`)
 - **Both platforms:** `python tools/make_release_zip.py --all`
 
-Only the binaries come from the build. The scripts (`run_cs2_gc.sh` with `0755` executable permissions), clean example configuration and inventory, editor, and built-in mods are packaged into `dist/`.
+Only the binaries come from the build. The scripts (`run_cs2_gc.sh` with `0755` executable permissions), clean example configuration and inventory, editor, and built-in mods are packaged into `dist/`. The Windows archive additionally includes the GUI launcher `release/cs2_gc_launcher.exe` and its `release/tools/gc_tools` bundle when present; the Linux archives have no GUI launcher and keep the `run_cs2_gc.sh` entry point.
 
 ### Offline self-test
 
-Runs without the game or Steam and checks reading the VPK and the item schema, opening every case, trade ups, rentals, the store, the editor protocol, CSForge builds, the upgrader and more.
+Runs without the game or Steam and checks reading the VPK and the item schema, opening every case, trade ups, rentals, the store, the editor protocol, CSForge manifests and dependencies, declarative content, the Lua runtime, GC events, Panorama patches, the upgrader and more. The Python tests cover the CSForge CLI, publishing/installing from an index, the static site and API-doc generation.
 
 **Windows:**
 ```bat
@@ -261,7 +339,7 @@ build\tests\cs2_gc_selftest.exe "C:\Program Files (x86)\Steam\steamapps\common\C
 
 **Windows (`cs2_gc.exe`):**
 ```
-cs2_gc.exe (the launcher)
+cs2_gc.exe (the game entry point; the optional GUI front end cs2_gc_launcher.exe starts it)
  ├─ restarts itself with -insecure if needed
  ├─ finds CS2 (libraryfolders.vdf / -cs2path / its own folder)
  ├─ loads game\bin\win64\tier0.dll, then engine2 through tier0!Plat_LoadModule
@@ -274,9 +352,9 @@ cs2_gc.exe (the launcher)
  └─ Source2Main(hInst, 0, cmdline, nShow, "<game\bin\win64>", "csgo"), the way cs2.exe does it
 ```
 
-**Linux (`cs2_gc_launcher`):**
+**Linux (`cs2_gc_launcher`, started by `run_cs2_gc.sh`; no GUI launcher):**
 ```
-cs2_gc_launcher (native ELF x64 launcher)
+cs2_gc_launcher (native ELF x64 entry point)
  ├─ exports BSecureAllowed, CountFilesCompletedTrustCheck, etc.
  ├─ restarts itself with -insecure if needed
  ├─ finds CS2 (libraryfolders.vdf / -cs2path / its own folder)
@@ -295,13 +373,19 @@ The CS2 GC protobufs are dumped from the descriptors in `client.dll`, the Steam 
 ## Project layout
 
 ```
-cs2_gc/        the GC: client and server logic, inventory, item schema, Steam hooks, VPK, CSForge (Windows & Linux platform layers)
+cs2_gc/        the GC: client and server logic, inventory, item schema, Steam hooks, VPK, CSForge (manifest v2, content.json, Lua, events, Panorama, install)
 launcher/      cs2_gc.exe (Windows) / cs2_gc_launcher (Linux)
+launcher_gui/  cs2_gc_launcher.exe: Windows GUI launcher (launch, settings, editors, bot difficulty, pack mod)
 protobufs/     CS2 GC protobufs (dumped from client.dll); csgo_original/ has csgo_gc's for comparison
 steamworks/    Steamworks headers and the generated interface proxies
-tests/         the offline self-test (cs2_gc_selftest.exe / cs2_gc_selftest)
-tools/         protobuf and interface dumpers, the editor catalogue generator, mod tools, packaging
+tests/         the offline self-test (cs2_gc_selftest.exe / cs2_gc_selftest) and Python tests
+tools/         protobuf/interface dumpers, the editor catalogue generator, csforge.py CLI, mod tools, packaging
 mods/upgrader/ the upgrader mod, installed into release\cs2_gc\mods by the build
+examples/mods/ a demo mod and the lua_weekly Lua example
+schemas/       mod.schema.json (mod.json Draft-07 schema)
+docs/          CSForge_API.md: generated Lua/events/manifest API reference
+templates/ci/  GitHub Actions workflow template for CSForge mod projects
+webe/csforge/  static CSForge mod catalogue and mod pages
 editor/        the web inventory editor (a fork of csgo_invedit) with the CS2 catalogue
 build.cmd, build.sh                Windows & Linux build scripts
 run_cs2_gc.cmd, run_cs2_gc.sh      Windows & Linux launcher scripts
