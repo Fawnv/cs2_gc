@@ -32,7 +32,7 @@ enum CmdType : uint32_t
     CmdModListRequest, // editor -> gc, nothing
     CmdModList, // gc -> editor: uint32 flags (1 "mods" on in config, 2 loaded this run), string message,
                 // uint32 count, per mod: string folder, name, author, version, description, uint32 enabled,
-                // int32 priority, uint32 files, uint32 flags (1 items, 2 localization, 4 changed since start),
+                // int32 priority, uint32 files, uint32 flags (1 items, 2 localization, 4 changed, 8 content entries),
                 // uint32 lost files, uint32 listed, per listed: string path, string winning mod folder,
                 // then the build's problems with the mod: uint32 count, uint32 listed, per listed: uint32
                 // error (0 = a warning), string text. After the mods the problems of no mod: uint32 listed,
@@ -495,7 +495,8 @@ void InventoryEditor::QueueModList(std::string_view message)
         write.WriteUint32(mod.info.enabled ? 1 : 0);
         write.WriteUint32(static_cast<uint32_t>(mod.info.priority));
         write.WriteUint32(static_cast<uint32_t>(mod.files));
-        write.WriteUint32((mod.items ? 1u : 0u) | (mod.localization ? 2u : 0u) | (mod.changed ? 4u : 0u));
+        write.WriteUint32((mod.items ? 1u : 0u) | (mod.localization ? 2u : 0u) | (mod.changed ? 4u : 0u)
+            | (mod.content ? 8u : 0u));
         write.WriteUint32(static_cast<uint32_t>(mod.lostFiles));
         write.WriteUint32(static_cast<uint32_t>(mod.lost.size()));
         for (const auto &[path, winner] : mod.lost)

@@ -156,9 +156,14 @@ public:
         return T{};
     }
 
+    void SetTransientCustomName(std::optional<std::string> name) { m_transientCustomName = std::move(name); }
+    const std::optional<std::string> &TransientCustomName() const { return m_transientCustomName; }
+
 private:
     friend class InventoryModify;
 
     const uint32_t m_lowId;
     ItemDesc m_desc{};
+    // in-memory only override for the JS<->GC bridge mailbox; never written to inventory.txt
+    std::optional<std::string> m_transientCustomName;
 };

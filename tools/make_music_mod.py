@@ -31,6 +31,7 @@ import webbrowser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen_invedit_catalog import parse_kv, to_dict  # noqa: E402
+from mod_manifest import write_manifest  # noqa: E402
 from vpk_extract import read_file, read_tree  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -344,10 +345,8 @@ def build_mod(args, track, kit, starts, log=print):
         if args.description and desc:
             f.write(f'\t\t"{desc}"\t\t"{kv_string(args.description)}"\n')
         f.write("\t}\n}\n")
-    with open(os.path.join(mod_dir, "mod.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("// made by tools\\make_music_mod.py\n\"mod\"\n{\n")
-        f.write(f'\t"name"\t\t"{kv_string(args.name)}"\n\t"description"\t"{kv_string(f"music kit from {os.path.basename(args.mp3)} replacing {kit.kit}")}"\n')
-        f.write(f'\t"enabled"\t"1"\n\t"priority"\t"{args.priority}"\n}}\n')
+    write_manifest(mod_dir, args.name, f"music kit from {os.path.basename(args.mp3)} replacing {kit.kit}",
+                   args.priority)
     log(f"wrote {mod_dir} ({len(kit.slots)} tracks), replaces '{kit.kit}' (music id {kit.music_id})")
 
     if args.add_item:

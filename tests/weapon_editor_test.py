@@ -384,6 +384,7 @@ class WeaponEditorTest(unittest.TestCase):
         item = items["items_game"]["items"]["45000"]
         self.assertEqual(item["name"], "weapon_knife_test_knife")
         self.assertEqual(item["model_player"], record["model"])
+        self.assertEqual(item["used_by_classes"], {"terrorists": "1", "counter-terrorists": "1"})
         with open(os.path.join(self.data, "mods", "weapons", "localization.txt"), encoding="utf-8") as f:
             loc = msm.to_dict(msm.parse_kv(f.read()))
         tokens = loc["lang"].get("Tokens") or loc["lang"].get("tokens")

@@ -217,7 +217,7 @@ ItemSchema::ItemSchema()
         for (const ModLoader::ModInfo &mod : ModLoader::ListMods())
         {
             std::string modExtraPath = Platform::DataPath("mods") + "\\" + mod.folder + "\\items_extra.txt";
-            if (mod.enabled && Platform::FileExists(modExtraPath))
+            if (mod.enabled && !mod.blocked && Platform::FileExists(modExtraPath))
             {
                 bool merged = itemSchemaRead.MergeToFromFile(modExtraPath.c_str());
                 Platform::Print("CSForge: {}\\items_extra.txt {}\n", mod.folder, merged ? "added to the gc's item schema" : "doesn't parse, left out");

@@ -230,9 +230,17 @@ var CsgcUpgrader = (function () {
         button.SetPanelEvent('onactivate', onClick);
         return button;
     }
-    function Tile(parent, itemId, tier, label, onClick, selected, sub) {
+    // Panorama grows a label to as many lines as it needs. Keep every tile in one grid at the
+    // height of its longest label, otherwise prices in the shorter tiles jump up and the row
+    // looks uneven. This is deliberately an estimate: Panorama's font metrics aren't exposed
+    // to JavaScript, but it is conservative for the 132px tile width.
+    function TileHeight(label, sub) {
+        const lines = (text) => text ? Math.max(1, Math.ceil(String(text).length / 19)) : 0;
+        return Math.max(146, 87 + 15 * (lines(label) + lines(sub)));
+    }
+    function Tile(parent, itemId, tier, label, onClick, selected, sub, height) {
         const tile = $.CreatePanel('Button', parent, '');
-        Style(tile, { width: '132px', height: '146px', margin: '4px', flowChildren: 'down', backgroundColor: selected ? '#ffffff38' : '#ffffff0d' });
+        Style(tile, { width: '132px', height: height ? height + 'px' : 'fit-children', margin: '4px', flowChildren: 'down', backgroundColor: selected ? '#ffffff38' : '#ffffff0d' });
         const image = $.CreatePanel('ItemImage', tile, '', { itemid: itemId, scaling: 'stretch-to-fit-preserve-aspect' });
         image.itemid = itemId;
         Style(image, { width: '124px', height: '84px', horizontalAlign: 'center' });
@@ -364,6 +372,8 @@ var CsgcUpgrader = (function () {
         Text(ui.left, T('csgc_upgrade_deposit', 'Your items') + ' (' + state.deposits.length + '/' + MAX_DEPOSITS + ')' +
             (CURRENCY && bet ? ': ' + Money(bet) : ''), { fontSize: '20px' });
         const grid = Box(ui.left, 'right-wrap', { width: '100%', height: 'fill-parent-flow(1.0)', overflow: 'squish scroll' });
+        const tileHeight = Math.max(146, ...state.deposits.map((id) =>
+            TileHeight(InventoryAPI.GetItemName(id), Money(ItemPrice(id)))));
         state.deposits.forEach((id) => {
             Tile(grid, id, TierOf(id), InventoryAPI.GetItemName(id), () => {
                 if (state.busy)
@@ -371,7 +381,7 @@ var CsgcUpgrader = (function () {
                 state.deposits = state.deposits.filter((other) => other !== id);
                 state.result = null;
                 Render();
-            }, false, Money(ItemPrice(id)));
+            }, false, Money(ItemPrice(id)), tileHeight);
         });
         if (state.deposits.length < MAX_DEPOSITS && !state.busy) {
             Btn(ui.left, state.picking ? T('csgc_upgrade_back', 'Back to the targets') : '+ ' + T('csgc_upgrade_add', 'Add an item'), () => {
@@ -520,9 +530,13 @@ var CsgcUpgrader = (function () {
         if (state.page >= pages)
             state.page = pages - 1;
         const grid = Box(ui.right, 'right-wrap', { width: '100%', height: 'fill-parent-flow(1.0)', overflow: 'squish scroll' });
-        items.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE).forEach((item) => {
+        const pageItems = items.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE);
+        const tileHeight = Math.max(146, ...pageItems.map((item) => state.picking
+            ? TileHeight(item.name, item.sub)
+            : TileHeight(Name(item.index), TargetLine({ index: item.index, wear: item.wear, st: item.st }, bet))));
+        pageItems.forEach((item) => {
             if (state.picking) {
-                Tile(grid, item.id, item.tier, item.name, item.pick, false, item.sub);
+                Tile(grid, item.id, item.tier, item.name, item.pick, false, item.sub, tileHeight);
                 return;
             }
             // a target: the skin in one wear, what it costs and the chance for the bet
@@ -534,7 +548,7 @@ var CsgcUpgrader = (function () {
                 state.target = target;
                 state.result = null;
                 Render();
-            }, selected, TargetLine(target, bet));
+            }, selected, TargetLine(target, bet), tileHeight);
         });
         const nav = Box(ui.right, 'right', { horizontalAlign: 'center' });
         Btn(nav, '<', () => { if (state.page > 0) { state.page--; Render(); } });

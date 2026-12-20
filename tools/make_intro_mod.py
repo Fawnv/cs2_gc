@@ -23,7 +23,8 @@ import sys
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_music_mod import cs2_running, kv_string  # noqa: E402
+from make_music_mod import cs2_running  # noqa: E402
+from mod_manifest import write_manifest  # noqa: E402
 
 VIDEOS = ("panorama", "videos")
 TEST = {"intro.webm": "op9_main.webm", "intro720p.webm": "op9_main720p.webm"}
@@ -95,11 +96,7 @@ def main():
                 convert(src, out, small)
         title, description = "Custom intro", f"the intro from {os.path.basename(args.video)}"
 
-    with open(os.path.join(mod_dir, "mod.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("// made by tools\\make_intro_mod.py\n\"mod\"\n{\n")
-        f.write(f'\t"name"\t\t"{kv_string(title)}"\n')
-        f.write(f'\t"description"\t"{kv_string(description)}"\n')
-        f.write(f'\t"enabled"\t"1"\n\t"priority"\t"{args.priority}"\n}}\n')
+    write_manifest(mod_dir, title, description, args.priority)
 
     for name in TEST:
         print(f"{os.path.join(out_dir, name)}: {os.path.getsize(os.path.join(out_dir, name))} bytes")

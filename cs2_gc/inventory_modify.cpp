@@ -13,6 +13,11 @@ void InventoryModify::MarkItemCreated(uint32_t lowId)
     m_itemChanges.try_emplace(lowId, ItemChangeType::Created);
 }
 
+void InventoryModify::MarkItemUpdated(uint32_t lowId)
+{
+    MarkUpdatedInternal(lowId);
+}
+
 void InventoryModify::MarkItemDestroyed(uint32_t lowId)
 {
     auto existing = m_itemChanges.find(lowId);

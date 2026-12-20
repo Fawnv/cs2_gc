@@ -2,6 +2,8 @@
 
 #include "gc_const.h"
 #include "gc_shared.h"
+#include "gc_bridge.h"
+#include "gc_lua.h"
 #include "inventory.h"
 #include "match_tracker.h"
 
@@ -100,6 +102,8 @@ private:
     const uint64_t m_steamId;
 
     Inventory m_inventory;
+    GcBridge m_bridge;
+    LuaRuntime m_lua;
 
     uint64_t m_serverSteamId{};
     std::unordered_map<uint32_t, AuthTicket> m_tickets;

@@ -184,7 +184,7 @@ export function decodeMessage(buffer) {
         offset += 4;
         mod.files = uint32();
         const modFlags = uint32();
-        Object.assign(mod, { items: Boolean(modFlags & 1), localization: Boolean(modFlags & 2), changed: Boolean(modFlags & 4) });
+        Object.assign(mod, { items: Boolean(modFlags & 1), localization: Boolean(modFlags & 2), changed: Boolean(modFlags & 4), content: Boolean(modFlags & 8) });
         mod.lostFiles = uint32();
         mod.lost = [];
         const listed = count(8);

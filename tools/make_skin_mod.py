@@ -12,7 +12,7 @@ paint kit (the picture lands differently on every model):
   files\\weapons\\paints\\cs2gc\\<kit>.vcompmat_c                    Valve's "Custom Paint Job" workshop example
                                                                   with the texture path swapped
   files\\panorama\\images\\econ\\default_generated\\<weapon>_<kit>_{light,medium,heavy}_png.vtex_c   inventory icons
-  items_game.txt, localization.txt, mod.txt, skins.json, previews\\<kit>.png
+  items_game.txt, localization.txt, mod.json, skins.json, previews\\<kit>.png
 
 --finish custom (default) is paint, gunsmith is paint over metal (--paint-mask: white = paint, black = bare
 metal), patina makes the texture the color of the metal. --colors, --roughness and --pearlescence change the
@@ -45,6 +45,7 @@ import mesh_inputs as mi  # noqa: E402
 import source2 as s2  # noqa: E402
 from gen_invedit_catalog import parse_kv, painted_rarity, to_dict  # noqa: E402
 from make_music_mod import add_inventory_item, cs2_running, kv_string  # noqa: E402
+from mod_manifest import write_manifest  # noqa: E402
 from vpk_extract import read_file, read_tree  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1070,12 +1071,7 @@ class Mod:
                 f.write(f'\t\t"PaintKit_{kit}_Tag"\t\t"{kv_string(s["name"])}"\n')
                 f.write(f'\t\t"PaintKit_{kit}"\t\t"{kv_string(s.get("description", ""))}"\n')
             f.write("\t}\n}\n")
-        path = os.path.join(self.dir, "mod.txt")
-        if not os.path.exists(path):
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write("// made by tools\\make_skin_mod.py\n\"mod\"\n{\n")
-                f.write(f'\t"name"\t\t"{kv_string(mod_name)}"\n\t"description"\t"skins made from pictures"\n')
-                f.write(f'\t"enabled"\t"1"\n\t"priority"\t"{priority}"\n}}\n')
+        write_manifest(self.dir, mod_name, "skins made from pictures", priority, replace=False)
 
 
 def update_gear(game, mod):
@@ -1341,7 +1337,7 @@ def main():
     ap.add_argument("--wear", type=float, default=0.01, help="with --add-item: float of the new items")
     ap.add_argument("--seed", type=int, default=0, help="with --add-item: pattern seed")
     ap.add_argument("--mod", default="skins", help="mod folder in <data>\\mods (default skins)")
-    ap.add_argument("--mod-name", default="Custom skins", help="mod name in mod.txt (for a new mod)")
+    ap.add_argument("--mod-name", default="Custom skins", help="mod name in mod.json (for a new mod)")
     ap.add_argument("--priority", type=int, default=10)
     ap.add_argument("--template", nargs=2, metavar=("WEAPON", "OUT_PNG"), help="save a weapon's texture layout")
     ap.add_argument("--list", action="store_true", help="list the skins in the mod")

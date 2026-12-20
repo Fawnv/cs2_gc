@@ -44,6 +44,7 @@ import mesh_inputs as mi  # noqa: E402
 import source2 as s2  # noqa: E402
 from gen_invedit_catalog import parse_kv, to_dict  # noqa: E402
 from make_music_mod import add_inventory_item, cs2_running, kv_string  # noqa: E402
+from mod_manifest import write_manifest  # noqa: E402
 
 FIRST_ID = 30000  # the game's sticker kits end at about 11800
 SIZE = 1024  # the game's sticker textures
@@ -130,12 +131,7 @@ class Stickers:
                 f.write(f'\t\t"StickerKit_{kit}"\t\t"{kv_string(s["name"])}"\n')
                 f.write(f'\t\t"StickerKit_desc_{kit}"\t\t"{kv_string(s.get("description", ""))}"\n')
             f.write("\t}\n}\n")
-        path = os.path.join(self.dir, "mod.txt")
-        if not os.path.exists(path):
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write("// made by tools\\make_sticker_mod.py\n\"mod\"\n{\n")
-                f.write(f'\t"name"\t\t"{kv_string(mod_name)}"\n\t"description"\t"stickers made from pictures"\n')
-                f.write(f'\t"enabled"\t"1"\n\t"priority"\t"{priority}"\n}}\n')
+        write_manifest(self.dir, mod_name, "stickers made from pictures", priority, replace=False)
 
 
 def fit(picture, w, h, box):

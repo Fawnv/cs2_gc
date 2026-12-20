@@ -204,8 +204,16 @@ void Item::ToCSOEconItem(CSOEconItem &item, uint32_t accountId, const ItemSchema
     item.set_in_use(m_desc.inUse);
     item.set_rarity(FromEnum(m_desc.rarity));
 
+    const bool overrideName = m_transientCustomName.has_value();
+
     for (const ItemAttribute &attribute : m_desc.attributes)
     {
+        if (overrideName && attribute.DefIndex() == AttributeDefIndex::CustomName)
+        {
+            // the bridge mailbox replaces it for now, the saved name stays in m_desc
+            continue;
+        }
+
         if (oldProtocol
             && attribute.DefIndex() == AttributeDefIndex::CustomName
             && std::holds_alternative<std::string>(attribute.Value()))
@@ -228,6 +236,20 @@ void Item::ToCSOEconItem(CSOEconItem &item, uint32_t accountId, const ItemSchema
                        { SetAttributeString(econ, v, oldProtocol); },
                    },
             attribute.Value());
+    }
+
+    if (overrideName)
+    {
+        if (oldProtocol)
+        {
+            item.set_custom_name(*m_transientCustomName);
+        }
+        else
+        {
+            CSOEconItemAttribute *econ = item.add_attribute();
+            econ->set_def_index(FromEnum(AttributeDefIndex::CustomName));
+            SetAttributeString(econ, *m_transientCustomName, oldProtocol);
+        }
     }
 
     // stupid hack: old builds can't read this from the static attribute

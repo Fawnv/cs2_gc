@@ -1,0 +1,15 @@
+body {
+  font-family: system-ui, sans-serif;
+  max-width: 920px;
+  margin: 2rem auto;
+  padding: 0 1rem;
+  color: #ddd;
+  background: #1b1d21;
+}
+a { color: #7cc4ff; }
+code { background: #2a2d33; padding: .1rem .3rem; border-radius: 3px; }
+.mod { border: 1px solid #343842; border-radius: 8px; padding: 1rem; margin: 1rem 0; background: #22252b; }
+.muted { color: #9aa0ab; }
+.error { color: #ff8a80; }
+table { border-collapse: collapse; width: 100%; }
+td, th { border-bottom: 1px solid #343842; padding: .4rem; text-align: left; vertical-align: top; }

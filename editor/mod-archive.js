@@ -1,6 +1,6 @@
 // A mod archive for the Mods tab: a plain .zip (stored or deflated entries; no zip64, no encryption)
-// with mod.txt at its top, or inside the one folder at its top. The page unpacks it and sends the
-// files to the GC, which never sees the archive itself.
+// with mod.json (or the old mod.txt) at its top, or inside the one folder at its top. The page unpacks
+// it and sends the files to the GC, which never sees the archive itself.
 
 const decoder = new TextDecoder();
 
@@ -37,12 +37,13 @@ export async function openModArchive(file) {
     entries.push({ name, method, packed, size, local });
   }
 
-  // mod.txt at the top, or in the single folder everything is in
+  // mod.json (or the old mod.txt) at the top, or in the single folder everything is in
   let prefix = '', folder = modFolderName(file.name);
-  if (!entries.some(entry => entry.name === 'mod.txt')) {
+  const manifestAt = base => entries.some(entry => entry.name === `${base}mod.json` || entry.name === `${base}mod.txt`);
+  if (!manifestAt('')) {
     const tops = new Set(entries.map(entry => entry.name.split('/')[0]));
     const top = tops.size === 1 ? [...tops][0] : '';
-    if (!top || !entries.some(entry => entry.name === `${top}/mod.txt`)) throw new Error('No mod.txt in the archive: this is not a CSForge mod.');
+    if (!top || !manifestAt(`${top}/`)) throw new Error('No mod.json or mod.txt in the archive: this is not a CSForge mod.');
     prefix = top + '/';
     folder = modFolderName(top);
   }

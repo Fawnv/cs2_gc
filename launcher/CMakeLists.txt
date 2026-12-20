@@ -39,7 +39,7 @@ if (OUTDIR)
 
     # on every build, not only when the exe is linked again (a change to the page or to the mod alone
     # doesn't relink it): the inventory editor page (served by the gc at http://127.0.0.1:13001/) and
-    # the mods that ship with cs2_gc (the upgrader, its code has to match the exe; the user's mod.txt
+    # the mods that ship with cs2_gc (the upgrader, its code has to match the exe; the user's mod.json
     # with on/off and priority stays)
     add_custom_target(cs2_gc_data ALL
         COMMAND ${CMAKE_COMMAND} -E copy_directory

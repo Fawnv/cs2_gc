@@ -77,6 +77,24 @@ public:
     InventoryChangeMessages ScrapeSticker(const CMsgApplySticker &message);
     InventoryChangeMessages IncrementKillCountAttribute(uint64_t itemId, uint32_t amount);
     InventoryChangeMessages NameItem(uint64_t nameTagId, uint64_t itemId, std::string_view name);
+    // JS bridge mailbox: an in-memory CustomName override (std::nullopt puts the real name back);
+    // never written to inventory.txt
+    InventoryChangeMessages SetTransientCustomName(uint64_t itemId, std::optional<std::string> name);
+    bool HasItem(uint64_t itemId) const;
+
+    // what Lua scripts see in csforge.inventory.items(): the public shape of an item, no pointers
+    struct ItemSummary
+    {
+        uint64_t id{};
+        uint32_t defIndex{};
+        uint32_t paintKit{};
+        float wear{};
+        uint32_t rarity{};
+        uint32_t quality{};
+        bool statTrak{};
+    };
+    std::vector<ItemSummary> ItemSummaries() const;
+    bool IsClientSubscribed() const { return m_clientCache.subscribed; }
     // inspect links (+csgo_econ_action_preview S..A..D..): false if the item isn't ours
     bool PreviewDataBlock(uint64_t itemId, CEconItemPreviewDataBlock &block);
 

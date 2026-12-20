@@ -655,7 +655,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--cs2", help="CS2 folder (found through Steam when not given)")
     ap.add_argument("--data", default=os.path.join(REPO, "release", "cs2_gc"), help="cs2_gc data folder")
-    ap.add_argument("--mod-name", default="Custom skins", help="mod name in mod.txt (for a new mod)")
+    ap.add_argument("--mod-name", default="Custom skins", help="mod name in mod.json (for a new mod)")
     ap.add_argument("--port", type=int, default=13002)
     ap.add_argument("--no-browser", action="store_true", help="don't open the page")
     ap.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)

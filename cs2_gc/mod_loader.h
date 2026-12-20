@@ -2,7 +2,14 @@
 
 // CSForge, the cs2_gc mod loader (config "mods" "1"). Mods live in <data>\mods\<folder>\:
 //
-//   mod.txt                   "mod" { "name" "..." "author" "..." "version" "..." "enabled" "1" "priority" "0" }
+//   mod.json (or mod.txt)     manifest, see "mod.json" below; mod.txt is the old KeyValues one, still read
+//                             "mod" { "name" "..." "author" "..." "version" "..." "enabled" "1" "priority" "0" }
+//                             mod.json: { "id": "my_mod", "name": "...", "version": "1.2.0", "api": 1,
+//                               "depends": ["other >=1.0.0"], "optional_depends": [...], "conflicts": [...],
+//                               "load_after": [...], "load_before": [...], "game_build": ">=1.42.0",
+//                               "enabled": true, "priority": 0, "author": "...", "description": "..." }
+//                             ids default to the folder name; dependencies and load_after/load_before name
+//                             other mods by id; priority is only the tiebreak of unconstrained mods
 //   items_game.txt            "items_game" { "paint_kits" {...} "music_definitions" {...} ... }
 //                             sections appended to the game's scripts/items/items_game.txt; an id the game
 //                             (or a mod loaded earlier) already has is skipped, duplicates crash the client
@@ -14,12 +21,19 @@
 //   items_extra.txt           the same sections, but only for the gc's item schema: the client doesn't get
 //                             them (a case's list of knives, like the game's own *_unusual lists)
 //   panorama.txt              code put into the game's compiled Panorama scripts, each patch a block:
-//                             "panorama" { "1" { "file" "panorama/scripts/mainmenu.vts_c" "anchor" "anchor.js"
-//                             "code" "code.js" } }: the text of code.js goes in front of the text of anchor.js,
-//                             which has to be in the script exactly once (both files in the mod's folder).
+//                             "panorama" { "1" { "file" "panorama/scripts/mainmenu.vts_c" "selector" "anchor.js"
+//                             "patchpoint" "inventory.init" "mode" "before" "game_build" ">=1.42.0"
+//                             "code" "code.js" } }: "anchor" (a file in the mod folder) is still accepted;
+//                             "selector" can be a JS fragment or a selector file. Modes: before (default), after,
+//                             replace, override_method (selector is a method name, e.g. "function _Init").
+//                             A patchpoint name makes the selector a stable conflict key. The selector must match
+//                             once; two mods on the same file+patchpoint (or file+selector) report a conflict.
+//                             Per-patch game_build uses the mod manifest's version-range syntax.
 //                             "needs" "upgrader 1" in the block: applied only with that version of cs2_gc's
-//                             upgrader. @csforge:upgrader_catalog@ (_currency@, _price_time@) in the code
-//                             are replaced by the upgrader's catalog of this start (mods\upgrader uses them)
+//                             upgrader. @csforge:upgrader_catalog@ (_currency@, _price_time@, game_version@) in
+//                             the code are replaced by the upgrader's catalog of this start (mods\upgrader uses them)
+//                             @csforge:bridge_js@ inserts the JS<->GC bridge helper (CsforgeBridge); see
+//                             cs2_gc/gc_bridge.h for the protocol and cs2_gc/mod_bridge_js.h for the JS API
 //   files\...                 files with game relative paths (vtex_c, vcompmat_c, vsnd_c...), new or
 //                             replacing the game's; for the same path the higher priority mod wins
 //
@@ -37,16 +51,23 @@ class PriceList;
 namespace ModLoader
 {
 
+// the contract version of the manifest and the mod data ("api" in mod.json); a mod made for a
+// newer CSForge doesn't load, with the reason in the Mods tab
+inline constexpr int ApiVersion = 1;
+
 struct ModInfo
 {
     std::string folder; // <data>\mods\<folder>
+    std::string id; // manifest "id", or the folder name; what depends and load_after/load_before name
     std::string name;
     std::string author;
     std::string version;
     std::string description;
     bool enabled{ true };
     int priority{};
-    bool infoBroken{}; // mod.txt is there but doesn't parse, the defaults are used
+    bool infoBroken{}; // the manifest (mod.json / mod.txt) doesn't parse: the mod isn't loaded
+    bool blocked{}; // enabled, but not loaded: a missing/broken dependency, a conflict, an API/build
+                    // mismatch or a load order cycle (the reason is one of its problems)
 };
 
 // what this run's build had to say about a mod (or about CSForge itself), for the editor's Mods tab
@@ -57,6 +78,7 @@ struct ModProblem
 };
 
 // every folder in <data>\mods (except _build and dot folders), sorted by load order
+// (dependencies and load_after/load_before first, then priority, then folder name)
 std::vector<ModInfo> ListMods();
 
 // a mod as the inventory editor's Mods tab shows it
@@ -66,6 +88,7 @@ struct ModStatus
     size_t files{}; // in the files folder
     bool items{}; // items_game.txt
     bool localization{}; // localization*.txt
+    bool content{}; // content.json is present
     bool changed{}; // enabled/priority/new since this game run loaded the mods
     size_t lostFiles{}; // files\ entries a higher priority enabled mod replaces
     std::vector<std::pair<std::string, std::string>> lost; // the first few: path, winning mod folder
@@ -80,8 +103,9 @@ std::vector<ModProblem> GeneralProblems();
 // whether this game run built and mounted the mods
 bool LoadedThisRun();
 
-// writes "enabled" and "priority" into <data>\mods\<folder>\mod.txt (the rest of the file stays
-// as it is); takes effect at the next game start, when the vpk gets built again
+// writes "enabled" and "priority" into <data>\mods\<folder>\mod.json (or mod.txt when that is the
+// manifest; the rest of the file stays as it is); takes effect at the next game start, when the vpk
+// gets built again
 bool SetModState(std::string_view folder, bool enabled, int priority, std::string &error);
 
 // installing a mod from the editor's Mods tab, which unpacks an archive and sends it file by file:
@@ -105,6 +129,10 @@ bool Build();
 // puts code into a compiled .vts_c (its DATA block is the JavaScript text) before an anchor that
 // has to be there exactly once, and rebuilds the block table
 bool PatchResourceText(std::string &file, std::string_view anchor, std::string_view insert, std::string &error);
+// mode: before, after, replace or override_method; selector is a JS fragment or a method name
+// ("function Name" / "method Name" / "Name" for override_method)
+bool PatchResourceTextWithMode(std::string &file, std::string_view selector, std::string_view insert,
+    std::string_view mode, std::string &error);
 // adds the fixed scripts to the files going into the vpk, returns how many applied
 size_t ApplyPanoramaFixes(const std::string &gameVpk, std::vector<::VpkFile> &out);
 

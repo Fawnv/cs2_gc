@@ -23,7 +23,8 @@ import sys
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_music_mod import cs2_running, kv_string  # noqa: E402
+from make_music_mod import cs2_running  # noqa: E402
+from mod_manifest import write_manifest  # noqa: E402
 from vpk_extract import read_file, read_tree  # noqa: E402
 
 # bot_difficulty: 0 easy, 1 normal, 2 hard, 3 expert; custom_bot_difficulty is the same + 2 (0 none, 1 dumb)
@@ -104,11 +105,7 @@ def main():
             f.write(f'echo "CSForge bots: bot_difficulty {level}, custom_bot_difficulty {level + 2} ({mode_of(name)})"\n')
 
     title = f"Bots: {LEVEL_NAMES[level]}"
-    with open(os.path.join(mod_dir, "mod.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("// made by tools\\make_bot_mod.py\n\"mod\"\n{\n")
-        f.write(f'\t"name"\t\t"{kv_string(title)}"\n')
-        f.write(f'\t"description"\t"bot_difficulty {level} in {", ".join(mode_of(n) for n in names)}"\n')
-        f.write(f'\t"enabled"\t"1"\n\t"priority"\t"{args.priority}"\n}}\n')
+    write_manifest(mod_dir, title, f"bot_difficulty {level} in {', '.join(mode_of(n) for n in names)}", args.priority)
 
     print(f"{mod_dir}: bot_difficulty {level} ({LEVEL_NAMES[level]}) for {len(names)} modes: "
           f"{', '.join(mode_of(n) for n in names)}")

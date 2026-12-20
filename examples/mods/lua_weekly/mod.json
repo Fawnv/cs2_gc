@@ -1,0 +1,8 @@
+{
+  "id": "lua_weekly",
+  "name": "Lua Weekly Drop",
+  "version": "1.0.0",
+  "api": 1,
+  "author": "CSForge",
+  "description": "Example GC Lua mod: grants one weekly case, keeps a small coin balance in mod storage, and reacts to purchases."
+}

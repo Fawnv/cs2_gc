@@ -278,6 +278,7 @@ function modRow(mod, state) {
   const tags = element('div', 'mod-tags');
   const tagList = [`${mod.files} file${mod.files === 1 ? '' : 's'}`];
   if (mod.items) tagList.push('items');
+  if (mod.content) tagList.push('content');
   if (mod.localization) tagList.push('texts');
   for (const tag of tagList) tags.append(element('span', '', tag));
   if (state.loaded && mod.changed) tags.append(element('span', 'mod-pending', 'restart the game to apply'));
@@ -319,10 +320,12 @@ function modRow(mod, state) {
   return row;
 }
 let renderedMods = null, renderedModsPending = null;
+let updatingMods = false;
 function renderMods(current) {
   const state = current.mods;
   $('mods-refresh').disabled = current.socket?.readyState !== 1 || current.modsPending || Boolean(current.installing);
   $('mods-install').disabled = $('mods-refresh').disabled;
+  $('mods-update').disabled = $('mods-refresh').disabled || updatingMods || current.modsPending;
   const install = current.installing;
   $('mods-progress').hidden = !install;
   if (install) $('mods-progress').textContent = `Installing ${install.folder}: ${(install.done / 1048576).toFixed(1)} of ${(install.total / 1048576).toFixed(1)} MB…`;
@@ -350,9 +353,84 @@ function renderMods(current) {
   $('mods-list').replaceChildren(...(state.general.length ? [generalRow(state.general)] : []), ...state.mods.map(mod => modRow(mod, state)));
   if (focused >= 0) $('mods-list').children[focused]?.querySelector('input:not([disabled])')?.focus();
 }
+function versionNumbers(version) {
+  return String(version || '').split('.').map(part => Number.parseInt(part, 10)).map(value => Number.isFinite(value) ? value : 0);
+}
+function compareVersions(a, b) {
+  const left = versionNumbers(a), right = versionNumbers(b);
+  const length = Math.max(left.length, right.length, 4);
+  for (let index = 0; index < length; index++) {
+    const delta = (left[index] || 0) - (right[index] || 0);
+    if (delta) return delta;
+  }
+  return 0;
+}
+function modsNote(text) {
+  if (!connection.mods) return;
+  connection.mods = { ...connection.mods, message: text };
+  connection.onChange(connection);
+}
+async function waitForModsIdle() {
+  for (let tick = 0; tick < 1200; tick++) {
+    if (!connection.installing && !connection.modsPending) return true;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return false;
+}
+async function updateFromIndex(index) {
+  if (!connection.mods || updatingMods) return;
+  const entries = index?.mods && typeof index.mods === 'object' ? index.mods : {};
+  const plan = [];
+  for (const mod of connection.mods.mods) {
+    let entry = entries[mod.folder];
+    if (!entry) entry = Object.values(entries).find(candidate => candidate && candidate.id === mod.folder);
+    if (!entry || !entry.versions || typeof entry.versions !== 'object') continue;
+    const newer = Object.keys(entry.versions)
+      .filter(version => compareVersions(version, mod.version) > 0)
+      .sort((a, b) => compareVersions(b, a));
+    if (newer.length) plan.push({ mod, version: newer[0], info: entry.versions[newer[0]] || {} });
+  }
+  if (!plan.length) { modsNote('All installed mods are up to date.'); return; }
+  updatingMods = true;
+  connection.onChange(connection);
+  let done = 0;
+  try {
+    for (const item of plan) {
+      if (!item.info.url) throw new Error(`index entry for ${item.mod.folder} ${item.version} has no url`);
+      modsNote(`Updating ${item.mod.folder}: ${item.mod.version} → ${item.version}…`);
+      const response = await fetch(item.info.url);
+      if (!response.ok) throw new Error(`${response.status} ${response.statusText} for ${item.info.url}`);
+      const blob = await response.blob();
+      const file = new File([blob], item.info.file || `${item.mod.folder}-${item.version}.zip`, { type: 'application/zip' });
+      await connection.installMod(file);
+      if (!await waitForModsIdle()) throw new Error(`timed out installing ${item.mod.folder}`);
+      const message = connection.mods?.message || '';
+      if (message.startsWith("Can't")) throw new Error(message);
+      done++;
+    }
+    modsNote(`Updated ${done} mod${done === 1 ? '' : 's'}. Restart the game to apply.`);
+  } catch (error) {
+    modsNote(`Can't update: ${error.message}`);
+  } finally {
+    updatingMods = false;
+    connection.onChange(connection);
+  }
+}
 const connection = new InventoryConnection(current => { renderInventory(current); renderMods(current); });
 $('mods-refresh').addEventListener('click', () => connection.requestMods());
 $('mods-install').addEventListener('click', () => $('mods-file').click());
+$('mods-update').addEventListener('click', () => $('mods-index-file').click());
+$('mods-index-file').addEventListener('change', async () => {
+  const file = $('mods-index-file').files[0];
+  $('mods-index-file').value = '';
+  if (!file) return;
+  try {
+    const index = JSON.parse(await file.text());
+    await updateFromIndex(index);
+  } catch (error) {
+    modsNote(`Can't read ${file.name}: ${error.message}`);
+  }
+});
 $('mods-file').addEventListener('change', () => {
   const file = $('mods-file').files[0];
   $('mods-file').value = '';

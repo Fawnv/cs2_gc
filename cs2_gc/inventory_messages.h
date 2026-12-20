@@ -21,3 +21,12 @@ struct InventoryChangeMessages
     // level or xp changed: the client needs a new CMsgGCCStrike15_v2_MatchmakingGC2ClientHello
     bool levelChanged{};
 };
+
+inline bool HasInventoryChanges(const InventoryChangeMessages &messages)
+{
+    return !messages.client.created.empty() || !messages.client.destroyed.empty()
+        || messages.client.updated.objects_modified_size() != 0
+        || !messages.gameServer.created.empty() || !messages.gameServer.destroyed.empty()
+        || messages.gameServer.updated.objects_modified_size() != 0
+        || messages.notification.has_request() || messages.levelChanged;
+}

@@ -1,0 +1,28 @@
+# Template for a mod repository's CI. Copy this file to .github/workflows/mod.yml
+# in your mod repository; this CSForge checkout's own .github folder is not touched.
+# It expects tools/csforge.py to be in the repository (or checked out as tools/csforge.py
+# next to the mod). No game install or CS2 files are needed: --project-only checks the
+# manifest, patches, events, content references and Lua sandbox names.
+name: mod
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate manifest and references
+        run: python tools/csforge.py doctor . --project-only --strict
+      - name: Build installable zip
+        run: python tools/csforge.py build . --out dist
+      - name: Upload the mod zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: mod-zip
+          path: dist/*.zip

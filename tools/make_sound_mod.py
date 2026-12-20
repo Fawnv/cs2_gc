@@ -22,7 +22,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_music_mod import OFF_DURATION, OFF_SAMPLES, OFF_STREAM_SIZE, convert_audio, cs2_running, kv_string, vsnd_blocks, vsnd_seconds  # noqa: E402
+from make_music_mod import OFF_DURATION, OFF_SAMPLES, OFF_STREAM_SIZE, convert_audio, cs2_running, vsnd_blocks, vsnd_seconds  # noqa: E402
+from mod_manifest import write_manifest  # noqa: E402
 from vpk_extract import read_file, read_tree  # noqa: E402
 
 RATE = 44100
@@ -155,15 +156,8 @@ def build_pcm_vsnd(template, data_offset, channels, samples):
     return bytes(header) + audio
 
 
-def write_mod_txt(mod_dir, name, priority):
-    path = os.path.join(mod_dir, "mod.txt")
-    if os.path.exists(path):
-        return
-    os.makedirs(mod_dir, exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("// made by tools\\make_sound_mod.py\n\"mod\"\n{\n")
-        f.write(f'\t"name"\t\t"{kv_string(name)}"\n\t"description"\t"replaced game sounds"\n')
-        f.write(f'\t"enabled"\t"1"\n\t"priority"\t"{priority}"\n}}\n')
+def write_mod_manifest(mod_dir, name, priority):
+    write_manifest(mod_dir, name, "replaced game sounds", priority, replace=False)
 
 
 def list_sounds(game, terms, limit):
@@ -194,7 +188,7 @@ def main():
     channels.add_argument("--mono", action="store_true", help="always mono")
     channels.add_argument("--stereo", action="store_true", help="always stereo")
     ap.add_argument("--mod", default="sounds", help="mod folder in <data>\\mods (default sounds)")
-    ap.add_argument("--name", default="Custom sounds", help="mod name in mod.txt (for a new mod)")
+    ap.add_argument("--name", default="Custom sounds", help="mod name in mod.json (for a new mod)")
     ap.add_argument("--priority", type=int, default=20)
     args = ap.parse_args()
 
@@ -241,7 +235,7 @@ def main():
         was = f"{seconds:.2f} s" if seconds else "? s"
         print(f"  {path}: {len(audio[want]) / want / RATE:.2f} s {'stereo' if want == 2 else 'mono'} (was {was} {fmt})")
 
-    write_mod_txt(mod_dir, args.name, args.priority)
+    write_mod_manifest(mod_dir, args.name, args.priority)
     print(f"wrote {len(targets)} sound(s) to {mod_dir}")
     if cs2_running():
         print("cs2 is running: the mod gets packed at the next game start")

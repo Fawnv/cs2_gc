@@ -21,8 +21,8 @@ ZIP_LIMIT = (4 << 30) - (1 << 20)  # the editor's unpacker has no zip64
 
 def pack(mod_dir, out_dir, with_sources=False):
     folder = os.path.basename(os.path.normpath(mod_dir))
-    if not os.path.exists(os.path.join(mod_dir, "mod.txt")):
-        sys.exit(f"{mod_dir} has no mod.txt: not a CSForge mod")
+    if not any(os.path.exists(os.path.join(mod_dir, name)) for name in ("mod.json", "mod.txt")):
+        sys.exit(f"{mod_dir} has no mod.json or mod.txt: not a CSForge mod")
     entries = []
     for root, dirs, files in os.walk(mod_dir):
         rel_root = os.path.relpath(root, mod_dir)

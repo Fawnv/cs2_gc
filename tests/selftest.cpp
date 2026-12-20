@@ -10,7 +10,13 @@
 #include "case_opening.h"
 #include "config.h"
 #include "gc_client.h"
+#include "gc_bridge.h"
+#include "gc_events.h"
+#include "gc_lua.h"
+#include "gc_mod_events.h"
 #include "mod_loader.h"
+#include "mod_json.h"
+#include "mod_version.h"
 #include "editor_catalog.h"
 #include "skin_prices.h"
 #include "gc_const.h"
@@ -2046,16 +2052,20 @@ int main(int argc, char **argv)
                                              " \"2\" { \"file\" \"panorama/scripts/mainmenu.vts_c\" \"anchor\" \"missing.js\" \"code\" \"code.js\" }"
                                              " \"3\" { \"file\" \"panorama/scripts/mainmenu.vts_c\" \"anchor\" \"..\\\\low\\\\mod.txt\" \"code\" \"code.js\" } }");
             write("mods\\ui\\anchor.js", "var MainMenu;\n");
-            write("mods\\ui\\code.js", "/* cs2gc mod patch */\n");
+            write("mods\\ui\\code.js", "/* cs2gc mod patch */\n@csforge:bridge_js@\n");
             ModLoader::Build();
             std::vector<char> menu;
             VpkReadFile(ModLoader::BuiltVpkPath(), "panorama/scripts/mainmenu.vts_c", menu);
             std::string_view menuText{ menu.data(), menu.size() };
-            size_t patchAt = menuText.find("/* cs2gc mod patch */\nvar MainMenu;");
+            size_t patchAt = menuText.find("/* cs2gc mod patch */\nvar CsforgeBridge =");
+            size_t bridgeAt = menuText.find("var CsforgeBridge =");
             ModLoader::ModStatus ui = status(ModLoader::ModStatuses(), "ui");
-            CHECK(patchAt != std::string_view::npos && ui.problems.size() == 2 && ui.problems[0].error,
-                "panorama.txt: the code is in mainmenu.vts_c in front of its anchor, a missing file and a path out of the mod are errors (%zu problems)",
-                ui.problems.size());
+            CHECK(patchAt != std::string_view::npos && bridgeAt != std::string_view::npos
+                    && menuText.find("InventoryAPI.SetItemAttributeValueAsync") != std::string_view::npos
+                    && menuText.find("@csforge:") == std::string_view::npos
+                    && ui.problems.size() == 2 && ui.problems[0].error,
+                "panorama.txt: the code is in mainmenu.vts_c in front of its anchor, @csforge:bridge_js@ inserts the bridge helper, a missing file and a path out of the mod are errors (%zu problems, bridge at %zu)",
+                ui.problems.size(), bridgeAt);
             std::error_code uiEc;
             std::filesystem::remove_all(std::filesystem::path{ Platform::DataPath("mods\\ui") }, uiEc);
         }
@@ -2068,7 +2078,7 @@ int main(int argc, char **argv)
             "Mods tab: high's duplicate kit is its problem, naming who has the id (%s)",
             high.problems.empty() ? "none" : high.problems[0].text.c_str());
 
-        write("mods\\broken\\mod.txt", "this isn't a mod.txt {");
+        write("mods\\broken\\mod.txt", "\"mod\" { \"name\" \"Broken\" }");
         write("mods\\broken\\items_game.txt", "\"items_game\" { \"paint_kits\" { \"20003\" { \"name\" \"never_closed\" }");
         write("mods\\broken\\localization.txt", "\"lang\" { \"Tokens\" { \"PaintKit_aq_oiled_Tag\" { \"a block\" \"where a text is\" } \"1\" { } } }");
         ModLoader::Build();
@@ -2079,7 +2089,7 @@ int main(int argc, char **argv)
             (problem.error ? brokenErrors : brokenWarnings)++;
         }
         CHECK(brokenErrors >= 1 && brokenWarnings >= 1 && status(ModLoader::ModStatuses(), "high").problems.size() == 1,
-            "Mods tab: a mod with a broken mod.txt and items_game.txt gets %zu errors and %zu warnings, the others keep theirs",
+            "Mods tab: a mod with a broken items_game.txt and localization.txt gets %zu errors and %zu warnings, the others keep theirs",
             brokenErrors, brokenWarnings);
         for (const ModLoader::ModProblem &problem : broken.problems)
         {
@@ -2170,6 +2180,430 @@ int main(int argc, char **argv)
         }
 
         std::filesystem::remove_all(std::filesystem::path{ Platform::DataPath("mods") }, ec);
+    }
+
+    printf("[CSForge: manifest and dependencies]\n");
+    {
+        using ModLoader::ModInfo;
+        using ModLoader::ModStatus;
+        using ModLoader::ModProblem;
+
+        auto write = [](const std::string &name, std::string_view text) {
+            std::string path = Platform::DataPath(name);
+            std::filesystem::create_directories(std::filesystem::path{ path }.parent_path());
+            FILE *f = Platform::OpenFile(path, "wb");
+            if (f)
+            {
+                fwrite(text.data(), 1, text.size(), f);
+                fclose(f);
+            }
+        };
+        auto readText = [](const std::string &name) {
+            std::string out;
+            if (FILE *f = Platform::OpenFile(Platform::DataPath(name), "rb"))
+            {
+                char buffer[4096];
+                size_t n;
+                while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0)
+                {
+                    out.append(buffer, n);
+                }
+                fclose(f);
+            }
+            return out;
+        };
+        const std::filesystem::path modsRoot{ Platform::DataPath("mods") };
+        auto reset = [&]() {
+            std::error_code ec;
+            std::filesystem::remove_all(modsRoot, ec);
+        };
+        auto find = [](const std::vector<ModInfo> &mods, std::string_view folder) -> const ModInfo * {
+            for (const ModInfo &mod : mods)
+            {
+                if (mod.folder == folder)
+                {
+                    return &mod;
+                }
+            }
+            return nullptr;
+        };
+        auto position = [](const std::vector<ModInfo> &mods, std::string_view folder) {
+            for (size_t i = 0; i < mods.size(); i++)
+            {
+                if (mods[i].folder == folder)
+                {
+                    return i;
+                }
+            }
+            return static_cast<size_t>(-1);
+        };
+        auto statusOf = [](const std::vector<ModStatus> &statuses, std::string_view folder) {
+            for (const ModStatus &status : statuses)
+            {
+                if (status.info.folder == folder)
+                {
+                    return status;
+                }
+            }
+            return ModStatus{};
+        };
+        auto hasProblem = [](const ModStatus &status, bool error, std::string_view text) {
+            return std::any_of(status.problems.begin(), status.problems.end(), [&](const ModProblem &problem) {
+                return problem.error == error && problem.text.find(text) != std::string::npos;
+            });
+        };
+        auto errorCount = [](const ModStatus &status) {
+            return std::count_if(status.problems.begin(), status.problems.end(), [](const ModProblem &problem) { return problem.error; });
+        };
+        auto readVpkText = [](std::string_view path) {
+            std::vector<char> data;
+            bool found = VpkReadFile(ModLoader::BuiltVpkPath(), path, data);
+            return std::pair<bool, std::string>{ found, found ? std::string{ data.begin(), data.end() } : std::string{} };
+        };
+
+        reset();
+        {
+            auto matches = [](std::string_view rangeText, std::string_view versionText) {
+                ModLoader::VersionRange range;
+                ModLoader::Version version;
+                std::string error;
+                return ModLoader::ParseVersionRange(rangeText, range, error) && ModLoader::ParseVersion(versionText, version, error)
+                    && ModLoader::MatchesVersion(range, version);
+            };
+            bool ranges = matches("1.0.0", "1.0.0") && !matches("1.0.0", "1.0.1")
+                && matches("^1.2.3", "1.9.0") && !matches("^1.2.3", "2.0.0")
+                && matches("~1.2.3", "1.2.9") && !matches("~1.2.3", "1.3.0")
+                && matches(">=1.0.0 <2.0.0", "1.5.0") && !matches(">=1.0.0 <2.0.0", "2.0.0")
+                && matches("1.2", "1.2.7") && !matches("1.2", "1.3.0")
+                && matches("1.2.*", "1.2.5") && !matches("1.2.*", "1.3.0")
+                && matches("1.0.0 || >=2.0.0", "2.3.0") && !matches("1.0.0 || >=2.0.0", "1.5.0")
+                && matches("*", "0.0.1") && matches("", "9.9.9")
+                && matches(">=1.42.0", "1.42.0.2") && !matches("<1.42.0", "1.42.0.2")
+                && matches("2.0.0-beta.2", "2.0.0-beta.2") && !matches(">=2.0.0", "2.0.0-beta.1")
+                && !matches(">=", "1.0.0") && !matches("1.2.3.4.5", "1.0.0");
+            CHECK(ranges, "version ranges: exact, partial prefixes, ^ ~ comparators, ||, *, 4-part game versions, pre-release, bad ranges refused");
+        }
+
+        // mod.json: fields, depends constrain the order even against priority, unknown fields warn
+        reset();
+        write("mods\\base\\mod.json", R"({ "id": "base", "name": "Base", "version": "1.2.0", "priority": 50 })");
+        write("mods\\base\\files\\sounds\\cs2gc_test\\base.txt", "base");
+        write("mods\\addon\\mod.json", R"({
+  "name": "Addon",
+  "author": "Tester",
+  "description": "an addon",
+  "version": "1.0.0",
+  "priority": -10,
+  "depends": ["base >=1.0.0 <2.0.0"],
+  "optional_depends": ["extra"],
+  "unknown_field": 1
+})");
+        write("mods\\addon\\files\\sounds\\cs2gc_test\\addon.txt", "addon");
+        write("mods\\extra\\mod.txt", "\"mod\" { \"name\" \"Extra\" \"version\" \"2.0\" \"enabled\" \"0\" }");
+        std::vector<ModInfo> mods = ModLoader::ListMods();
+        const ModInfo *base = find(mods, "base");
+        const ModInfo *addon = find(mods, "addon");
+        CHECK(mods.size() == 3 && base && addon && position(mods, "base") < position(mods, "addon")
+                && base->id == "base" && addon->id == "addon" && addon->name == "Addon" && addon->author == "Tester"
+                && addon->description == "an addon" && addon->priority == -10 && !addon->blocked && !addon->infoBroken,
+            "mod.json: fields read, the dependency loads base before addon despite addon's lower priority");
+        bool built = ModLoader::Build();
+        std::vector<ModStatus> statuses = ModLoader::ModStatuses();
+        ModStatus addonStatus = statusOf(statuses, "addon");
+        auto [addonIn, addonText] = readVpkText("sounds/cs2gc_test/addon.txt");
+        CHECK(built && addonIn && addonText == "addon" && addonStatus.problems.size() == 1
+                && hasProblem(addonStatus, false, "unknown field \"unknown_field\"") && statusOf(statuses, "base").problems.empty(),
+            "manifest: addon loaded, its unknown field is one warning and base has no problems");
+
+        // a disabled dependency blocks only its dependents; other mods still load
+        reset();
+        write("mods\\dep\\mod.json", R"({ "id": "dep", "version": "2.1.0", "enabled": false })");
+        write("mods\\uses\\mod.json", R"({ "id": "uses", "depends": ["dep >=2.0.0"] })");
+        write("mods\\uses\\files\\sounds\\cs2gc_test\\uses.txt", "uses");
+        write("mods\\chain\\mod.json", R"({ "id": "chain", "depends": ["uses"] })");
+        write("mods\\free\\mod.json", R"({ "id": "free", "version": "1.0.0" })");
+        write("mods\\free\\files\\sounds\\cs2gc_test\\free.txt", "free");
+        built = ModLoader::Build();
+        statuses = ModLoader::ModStatuses();
+        ModStatus usesStatus = statusOf(statuses, "uses");
+        ModStatus chainStatus = statusOf(statuses, "chain");
+        ModStatus freeStatus = statusOf(statuses, "free");
+        auto [usesIn, usesText] = readVpkText("sounds/cs2gc_test/uses.txt");
+        auto [freeIn, freeText] = readVpkText("sounds/cs2gc_test/free.txt");
+        CHECK(built && freeIn && freeText == "free" && !usesIn
+                && hasProblem(usesStatus, true, "depends on \"dep\", which is disabled")
+                && hasProblem(chainStatus, true, "depends on \"uses\", which isn't loaded")
+                && errorCount(usesStatus) == 1 && errorCount(chainStatus) == 1 && freeStatus.problems.empty()
+                && !statusOf(statuses, "dep").info.enabled,
+            "dependencies: a disabled dependency blocks its dependent and the chain, an unrelated mod still loads (%s)",
+            usesStatus.problems.empty() ? "none" : usesStatus.problems[0].text.c_str());
+
+        // missing, wrong version, optional dependency
+        reset();
+        write("mods\\lib\\mod.json", R"({ "id": "lib", "version": "2.1.0" })");
+        write("mods\\needsghost\\mod.json", R"({ "id": "needsghost", "depends": ["ghost"] })");
+        write("mods\\needsnew\\mod.json", R"({ "id": "needsnew", "depends": ["lib>=3.0.0"] })");
+        write("mods\\optional\\mod.json", R"({ "id": "optional", "optional_depends": ["lib >=3.0.0", "not_there"] })");
+        write("mods\\optional\\files\\sounds\\cs2gc_test\\optional.txt", "optional");
+        ModLoader::Build();
+        statuses = ModLoader::ModStatuses();
+        auto [optionalIn, optionalText] = readVpkText("sounds/cs2gc_test/optional.txt");
+        CHECK(hasProblem(statusOf(statuses, "needsghost"), true, "depends on \"ghost\", which isn't installed")
+                && hasProblem(statusOf(statuses, "needsnew"), true, "depends on \"lib\" >=3.0.0, it has 2.1.0")
+                && optionalIn && optionalText == "optional" && errorCount(statusOf(statuses, "optional")) == 0
+                && hasProblem(statusOf(statuses, "optional"), false, "optional dependency \"lib\" is 2.1.0"),
+            "dependencies: a missing mod and a wrong version are errors, an optional one is a warning and the mod loads");
+
+        // conflicts: both sides don't load
+        reset();
+        write("mods\\old\\mod.json", R"({ "id": "old", "version": "2.0.0" })");
+        write("mods\\new\\mod.json", R"({ "id": "new", "version": "1.0.0", "conflicts": ["old <3.0.0"] })");
+        write("mods\\other\\mod.json", R"({ "id": "other", "version": "1.0.0" })");
+        write("mods\\other\\files\\sounds\\cs2gc_test\\other.txt", "other");
+        ModLoader::Build();
+        statuses = ModLoader::ModStatuses();
+        ModStatus oldStatus = statusOf(statuses, "old");
+        ModStatus newStatus = statusOf(statuses, "new");
+        CHECK(oldStatus.info.blocked && newStatus.info.blocked
+                && hasProblem(oldStatus, true, "conflicts with \"new\"") && hasProblem(newStatus, true, "conflicts with \"old\" (2.0.0)")
+                && errorCount(oldStatus) == 1 && errorCount(newStatus) == 1 && !statusOf(statuses, "other").info.blocked
+                && readVpkText("sounds/cs2gc_test/other.txt").first,
+            "conflicts: both mods are blocked with the reason, the unrelated mod loads");
+
+        // load order cycle: the same error names the cycle, dependents are blocked, no hang
+        reset();
+        write("mods\\cyc_a\\mod.json", R"({ "id": "cyc_a", "load_after": ["cyc_b"] })");
+        write("mods\\cyc_b\\mod.json", R"({ "id": "cyc_b", "load_after": ["cyc_a"] })");
+        write("mods\\cyc_c\\mod.json", R"({ "id": "cyc_c", "load_after": ["cyc_a"] })");
+        write("mods\\cyc_d\\mod.json", R"({ "id": "cyc_d", "load_after": ["cyc_c"] })");
+        write("mods\\free\\mod.json", R"({ "id": "free" })");
+        write("mods\\free\\files\\sounds\\cs2gc_test\\free.txt", "free");
+        built = ModLoader::Build();
+        statuses = ModLoader::ModStatuses();
+        ModStatus cycA = statusOf(statuses, "cyc_a");
+        ModStatus cycB = statusOf(statuses, "cyc_b");
+        ModStatus cycC = statusOf(statuses, "cyc_c");
+        ModStatus cycD = statusOf(statuses, "cyc_d");
+        CHECK(built && cycA.info.blocked && cycB.info.blocked && cycC.info.blocked && cycD.info.blocked
+                && errorCount(cycA) == 1 && errorCount(cycB) == 1 && cycA.problems[0].text == cycB.problems[0].text
+                && cycA.problems[0].text.starts_with("load order cycle: ")
+                && hasProblem(cycC, true, "waits for \"cyc_a\"") && hasProblem(cycD, true, "waits for \"cyc_c\"")
+                && !statusOf(statuses, "free").info.blocked && readVpkText("sounds/cs2gc_test/free.txt").first,
+            "load order cycle: cyc_a and cyc_b get the same cycle error, cyc_c/cyc_d wait for it, free loads (%s)",
+            cycA.problems.empty() ? "none" : cycA.problems[0].text.c_str());
+
+        // a cycle through depends too
+        reset();
+        write("mods\\dep_a\\mod.json", R"({ "id": "dep_a", "depends": ["dep_b"] })");
+        write("mods\\dep_b\\mod.json", R"({ "id": "dep_b", "depends": ["dep_a"] })");
+        ModLoader::Build();
+        statuses = ModLoader::ModStatuses();
+        CHECK(errorCount(statusOf(statuses, "dep_a")) == 1 && errorCount(statusOf(statuses, "dep_b")) == 1
+                && hasProblem(statusOf(statuses, "dep_a"), true, "load order cycle: ")
+                && statusOf(statuses, "dep_a").info.blocked && statusOf(statuses, "dep_b").info.blocked,
+            "a dependency cycle is one load order cycle error, not a hang (%s)",
+            statusOf(statuses, "dep_a").problems.empty() ? "none" : statusOf(statuses, "dep_a").problems[0].text.c_str());
+
+        // api, game_build, broken manifests, duplicate ids
+        reset();
+        write("mods\\future\\mod.json", R"({ "id": "future", "api": 99 })");
+        write("mods\\oldapi\\mod.json", R"({ "id": "oldapi", "api": 1 })");
+        write("mods\\oldgame\\mod.json", R"({ "id": "oldgame", "game_build": "<1.0.0" })");
+        write("mods\\anygame\\mod.json", R"({ "id": "anygame", "game_build": ">=1.0.0" })");
+        write("mods\\badjson\\mod.json", "{ \"name\": \"Bad\", }");
+        write("mods\\badjson\\files\\sounds\\cs2gc_test\\badjson.txt", "badjson");
+        write("mods\\badtxt\\mod.txt", "\"not_a_mod\" { \"x\" \"1\" }");
+        write("mods\\badtxt\\files\\sounds\\cs2gc_test\\badtxt.txt", "badtxt");
+        write("mods\\dup1\\mod.json", R"({ "id": "same" })");
+        write("mods\\dup2\\mod.json", R"({ "id": "same" })");
+        write("mods\\good\\mod.json", R"({ "id": "good" })");
+        write("mods\\good\\files\\sounds\\cs2gc_test\\good.txt", "good");
+        built = ModLoader::Build();
+        statuses = ModLoader::ModStatuses();
+        CHECK(built
+                && statusOf(statuses, "future").info.blocked
+                && hasProblem(statusOf(statuses, "future"), true, "made for CSForge API 99, this cs2_gc has API 1")
+                && !statusOf(statuses, "oldapi").info.blocked
+                && hasProblem(statusOf(statuses, "oldgame"), true, "game_build \"<1.0.0\" doesn't match the game")
+                && !statusOf(statuses, "anygame").info.blocked
+                && hasProblem(statusOf(statuses, "badjson"), true, "mod.json doesn't parse: line 1:")
+                && hasProblem(statusOf(statuses, "badtxt"), true, "mod.txt doesn't parse")
+                && hasProblem(statusOf(statuses, "dup1"), true, "id \"same\" is also used by mods\\dup2")
+                && hasProblem(statusOf(statuses, "dup2"), true, "id \"same\" is also used by mods\\dup1")
+                && !readVpkText("sounds/cs2gc_test/badjson.txt").first && !readVpkText("sounds/cs2gc_test/badtxt.txt").first
+                && readVpkText("sounds/cs2gc_test/good.txt").first && statusOf(statuses, "good").problems.empty(),
+            "api/game_build mismatches, broken manifests and duplicate ids block only the bad mods, the good one loads");
+
+        // a broken manifest doesn't reserve its id, the working mod with that id still loads
+        reset();
+        write("mods\\aaa_broken\\mod.json", R"({ "id": "shared", "priority": "high" })");
+        write("mods\\shared\\mod.json", R"({ "id": "shared", "version": "1.0.0" })");
+        write("mods\\needs_shared\\mod.json", R"({ "id": "needs_shared", "depends": ["shared"] })");
+        ModLoader::Build();
+        statuses = ModLoader::ModStatuses();
+        CHECK(statusOf(statuses, "aaa_broken").info.blocked && !statusOf(statuses, "shared").info.blocked
+                && !statusOf(statuses, "needs_shared").info.blocked
+                && hasProblem(statusOf(statuses, "aaa_broken"), true, "\"priority\" has to be a whole number"),
+            "a broken manifest doesn't take its id from a working mod (the dependency on it loads)");
+
+        // SetModState writes enabled/priority into mod.json, keeping the rest
+        reset();
+        write("mods\\jsonmod\\mod.json", R"({
+  "name": "Json Mod",
+  "version": "1.2.3",
+  "depends": ["base >=1.0.0"],
+  "custom": { "keep": true }
+})");
+        std::string error;
+        bool saved = ModLoader::SetModState("jsonmod", false, 7, error);
+        std::string jsonText = readText("mods\\jsonmod\\mod.json");
+        mods = ModLoader::ListMods();
+        const ModInfo *jsonMod = find(mods, "jsonmod");
+        CHECK(saved && jsonMod && !jsonMod->enabled && jsonMod->priority == 7 && jsonMod->name == "Json Mod"
+                && jsonMod->version == "1.2.3"
+                && jsonText.find("\"enabled\": false") != std::string::npos && jsonText.find("\"priority\": 7") != std::string::npos
+                && jsonText.find("\"custom\"") != std::string::npos && jsonText.find("\"keep\": true") != std::string::npos
+                && jsonText.find("\"depends\"") != std::string::npos && !std::filesystem::exists(modsRoot / "jsonmod" / "mod.json.tmp"),
+            "Mods tab: SetModState writes enabled/priority into mod.json and keeps the other fields (%s)",
+            saved ? "saved" : error.c_str());
+
+        write("mods\\badstate\\mod.json", "{ not json");
+        std::string badStateError;
+        CHECK(!ModLoader::SetModState("badstate", true, 0, badStateError) && badStateError.find("mod.json doesn't parse") != std::string::npos
+                && readText("mods\\badstate\\mod.json") == "{ not json",
+            "SetModState refuses a broken mod.json instead of overwriting it (%s)", badStateError.c_str());
+
+        reset();
+        ModLoader::Build();
+    }
+
+    printf("[CSForge: content registry]\n");
+    {
+        using ModLoader::ModStatus;
+        using ModLoader::ModProblem;
+        auto write = [](const std::string &name, std::string_view text) {
+            std::string path = Platform::DataPath(name);
+            std::filesystem::create_directories(std::filesystem::path{ path }.parent_path());
+            if (FILE *f = Platform::OpenFile(path, "wb"))
+            {
+                fwrite(text.data(), 1, text.size(), f);
+                fclose(f);
+            }
+        };
+        std::error_code ec;
+        const std::filesystem::path modsRoot{ Platform::DataPath("mods") };
+        std::filesystem::remove_all(modsRoot, ec);
+        write("mods\\legacy\\mod.json", R"({ "id": "legacy" })");
+        write("mods\\legacy\\items_game.txt", R"("items_game" { "paint_kits" { "50000" { "name" "legacy_kit" } } })");
+        write("mods\\content_a\\mod.json", R"({ "id": "content_a" })");
+        write("mods\\content_a\\content.json", R"({"entries":[{"type":"paint_kit","id":"auto","name":"registry_test","display_name":"Registry Test","description":"A generated finish","rarity":"rare","style":0,"wear_min":0.1,"wear_max":0.8,"material":"materials/test.vmat","resource":"registry_test_png.vtex_c"},{"type":"paint_kit","id":"auto","name":"registry_auto","rarity":"common","style":0,"wear_min":0,"wear_max":1,"material":"materials/test.vmat"},{"type":"sticker","id":"auto","name":"registry_sticker","display_name":"Registry Sticker","description":"A generated sticker","rarity":"rare","material":"stickers/cs2gc/registry_sticker.vmat","resource":"cs2gc/registry_sticker_png.vtex_c"},{"type":"case","id":"auto","name":"registry_case","display_name":"Registry Case","description":"A generated case","resource":"crate_registry_case_png.vtex_c","loot":[{"paint_kit":"registry_test","weapon":"weapon_ak47","rarity":"rare"}]},{"type":"sound","id":"auto","resource":"sounds/cs2gc_test/registry.vsnd_c"},{"type":"keychain","id":"auto","name":"registry_charm","display_name":"Registry Charm","description":"A generated charm","rarity":"rare","image_inventory":"econ/keychains/cs2gc/registry_charm","model":"weapons/keychains/cs2gc/registry_charm.vmdl"},{"type":"music_kit","id":"auto","name":"registry_music","display_name":"Registry Music","description":"A generated music kit","image_inventory":"econ/music_kits/registry_music"},{"type":"localization","id":"auto","tokens":{"RegistryToken":"Registry token text"}},{"type":"hud","id":"auto","resource":"hud_test.txt"},{"type":"bot_profile","id":"auto","difficulty":"hard","modes":["casual","deathmatch"]}]})");
+        std::string fixture(48, '\0');
+        uint32_t resourceHeader[] = { 48, 12 | (1u << 16), 8, 1 };
+        memcpy(fixture.data(), resourceHeader, sizeof(resourceHeader));
+        memcpy(fixture.data() + 16, "DATA", 4);
+        write("mods\\content_a\\files\\materials\\test.vmat_c", fixture);
+        write("mods\\content_a\\files\\panorama\\images\\econ\\default_generated\\registry_test_png.vtex_c", fixture);
+        write("mods\\content_a\\files\\stickers\\cs2gc\\registry_sticker.vmat_c", fixture);
+        write("mods\\content_a\\files\\panorama\\images\\econ\\stickers\\cs2gc\\registry_sticker_png.vtex_c", fixture);
+        write("mods\\content_a\\files\\panorama\\images\\econ\\weapon_cases\\crate_registry_case_png.vtex_c", fixture);
+        write("mods\\content_a\\files\\sounds\\cs2gc_test\\registry.vsnd_c", fixture);
+        write("mods\\content_a\\files\\panorama\\images\\econ\\keychains\\cs2gc\\registry_charm_png.vtex_c", fixture);
+        write("mods\\content_a\\files\\weapons\\keychains\\cs2gc\\registry_charm.vmdl_c", fixture);
+        write("mods\\content_a\\files\\panorama\\images\\econ\\music_kits\\registry_music_png.vtex_c", fixture);
+        write("mods\\content_a\\files\\hud_test.txt", "hud");
+        write("mods\\content_b\\mod.json", R"({ "id": "content_b" })");
+        write("mods\\content_b\\content.json", R"({"entries":[{"type":"sound","id":70001,"resource":"sound/missing.vsnd_c"},{"type":"bad_type","id":1},{"type":"music_kit","id":20001,"name":"bad_music","soundevent":"soundevents/missing.vsndevts_c"}]})");
+        ModLoader::Build();
+        const auto statuses = ModLoader::ModStatuses();
+        auto getStatus = [&](std::string_view folder) -> ModStatus {
+            auto it = std::find_if(statuses.begin(), statuses.end(), [&](const ModStatus &s) { return s.info.folder == folder; });
+            if (it == statuses.end()) return ModStatus{};
+            return *it;
+        };
+        const ModStatus a = getStatus("content_a");
+        const ModStatus b = getStatus("content_b");
+        CHECK(a.content && a.problems.empty() && b.content && b.problems.size() == 3
+                && std::any_of(b.problems.begin(), b.problems.end(), [](const ModProblem &p) { return p.text.find("missing files/") != std::string::npos; })
+                && std::any_of(b.problems.begin(), b.problems.end(), [](const ModProblem &p) { return p.text.find("type is unknown") != std::string::npos; })
+                && std::any_of(b.problems.begin(), b.problems.end(), [](const ModProblem &p) { return p.text.find("missing soundevent") != std::string::npos; }),
+            "content.json: typed IDs, invalid types, missing resources and soundevents appear in mod status");
+        const std::string assigned = [&]() {
+            FILE *f = Platform::OpenFile(Platform::DataPath("mods\\content_a\\content.json"), "rb");
+            std::string value;
+            if (f) { char buffer[4096]; size_t n; while ((n = fread(buffer, 1, sizeof(buffer), f))) value.append(buffer, n); fclose(f); }
+            return value;
+        }();
+        CHECK(assigned.find("\"id\": 50001") != std::string::npos,
+            "content.json auto ID skips legacy items_game IDs and is persisted to its mod");
+        ModLoader::Build();
+        std::vector<char> generated;
+        CHECK(VpkReadFile(ModLoader::BuiltVpkPath(), "scripts/items/items_game.txt", generated)
+                && std::string_view(generated.data(), generated.size()).find("registry_test") != std::string_view::npos
+                && VpkReadFile(ModLoader::BuiltVpkPath(), "resource/csgo_english.txt", generated)
+                && std::string_view(generated.data(), generated.size()).find("Registry Test") != std::string_view::npos,
+            "paint_kit content generates the item schema, English localization and retains the supplied icon");
+        const bool stickerSchema = VpkReadFile(ModLoader::BuiltVpkPath(), "scripts/items/items_game.txt", generated)
+            && std::string_view(generated.data(), generated.size()).find("registry_sticker") != std::string_view::npos;
+        const bool caseSchema = VpkReadFile(ModLoader::BuiltVpkPath(), "scripts/items/items_game.txt", generated)
+            && std::string_view(generated.data(), generated.size()).find("crate_registry_case") != std::string_view::npos
+            && std::string_view(generated.data(), generated.size()).find("revolving_loot_lists") != std::string_view::npos
+            && std::string_view(generated.data(), generated.size()).find("client_loot_lists") != std::string_view::npos
+            && std::string_view(generated.data(), generated.size()).find("item_sets") != std::string_view::npos;
+        const bool contentLocalization = VpkReadFile(ModLoader::BuiltVpkPath(), "resource/csgo_english.txt", generated)
+            && std::string_view(generated.data(), generated.size()).find("Registry Sticker") != std::string_view::npos
+            && std::string_view(generated.data(), generated.size()).find("Registry Case") != std::string_view::npos;
+        const bool soundFile = VpkReadFile(ModLoader::BuiltVpkPath(), "sounds/cs2gc_test/registry.vsnd_c", generated)
+            && generated.size() == fixture.size();
+        CHECK(stickerSchema && caseSchema && contentLocalization && soundFile,
+            "sticker, case and sound content entries generate schema, localization and package their resources");
+        const bool extraSchema = VpkReadFile(ModLoader::BuiltVpkPath(), "scripts/items/items_game.txt", generated)
+            && std::string_view(generated.data(), generated.size()).find("keychain_definitions") != std::string_view::npos
+            && std::string_view(generated.data(), generated.size()).find("registry_charm") != std::string_view::npos
+            && std::string_view(generated.data(), generated.size()).find("music_definitions") != std::string_view::npos
+            && std::string_view(generated.data(), generated.size()).find("registry_music") != std::string_view::npos;
+        const bool extraLocalization = VpkReadFile(ModLoader::BuiltVpkPath(), "resource/csgo_english.txt", generated)
+            && std::string_view(generated.data(), generated.size()).find("Registry Charm") != std::string_view::npos
+            && std::string_view(generated.data(), generated.size()).find("Registry Music") != std::string_view::npos
+            && std::string_view(generated.data(), generated.size()).find("Registry token text") != std::string_view::npos;
+        CHECK(extraSchema && extraLocalization,
+            "keychain, music_kit and localization content entries generate definitions and tokens");
+        const bool botCfg = VpkReadFile(ModLoader::BuiltVpkPath(), "cfg/gamemode_casual_server.cfg", generated)
+            && std::string_view(generated.data(), generated.size()).find("bot_difficulty 2") != std::string_view::npos
+            && std::string_view(generated.data(), generated.size()).find("custom_bot_difficulty 4") != std::string_view::npos
+            && std::string_view(generated.data(), generated.size()).find("(casual)") != std::string_view::npos;
+        const bool hudFile = VpkReadFile(ModLoader::BuiltVpkPath(), "hud_test.txt", generated)
+            && std::string_view(generated.data(), generated.size()) == "hud";
+        CHECK(botCfg && hudFile,
+            "bot_profile generates server configs and hud validates and packages its resource");
+        const bool autoIcon = VpkReadFile(ModLoader::BuiltVpkPath(), "panorama/images/econ/default_generated/registry_auto_png.vtex_c", generated)
+            && !generated.empty();
+        const bool autoLocalization = VpkReadFile(ModLoader::BuiltVpkPath(), "resource/csgo_english.txt", generated)
+            && std::string_view(generated.data(), generated.size()).find("PaintKit_registry_auto_Tag") != std::string_view::npos;
+        CHECK(autoIcon && autoLocalization,
+            "content.json auto icon and localization placeholders are generated when optional fields are omitted");
+        CHECK(assigned.find("\"id\": 20000") != std::string::npos
+                && assigned.find("\"id\": 30000") != std::string::npos
+                && assigned.find("\"id\": 40000") != std::string::npos
+                && assigned.find("\"id\": 60000") != std::string::npos,
+            "auto IDs are assigned independently for sticker, case and sound entries");
+        write("mods\\content_b\\content.json", R"({"entries":[{"type":"paint_kit","id":50001,"name":"collision","display_name":"Collision","description":"","rarity":"common","style":0,"wear_min":0,"wear_max":1,"material":"materials/collision.vmat","resource":"collision_png.vtex_c"}]})");
+        write("mods\\content_b\\files\\materials\\collision.vmat_c", fixture);
+        write("mods\\content_b\\files\\panorama\\images\\econ\\default_generated\\collision_png.vtex_c", fixture);
+        ModLoader::Build();
+        const auto conflictStatuses = ModLoader::ModStatuses();
+        auto conflictMod = std::find_if(conflictStatuses.begin(), conflictStatuses.end(), [](const ModStatus &s) { return s.info.folder == "content_b"; });
+        CHECK(conflictMod != conflictStatuses.end() && std::any_of(conflictMod->problems.begin(), conflictMod->problems.end(),
+            [](const ModProblem &p) { return p.text.find("content conflict") != std::string::npos; }),
+            "a manually allocated content ID conflicts with a prior mod's persistent ID");
+        ModLoader::Build();
+        const ModStatus preserved = [&]() -> ModStatus {
+            auto current = ModLoader::ModStatuses();
+            auto it = std::find_if(current.begin(), current.end(), [](const ModStatus &s) { return s.info.folder == "content_a"; });
+            return it == current.end() ? ModStatus{} : *it;
+        }();
+        CHECK(preserved.content && preserved.problems.empty(),
+            "content.json validation is repeatable across a rebuild without duplicating diagnostics");
+        std::filesystem::remove_all(modsRoot, ec);
     }
 
     printf("[Inventory editor: custom catalogue]\n");
@@ -2317,6 +2751,71 @@ int main(int argc, char **argv)
         std::string error;
         CHECK(!ModLoader::PatchResourceText(copy, "no such anchor in the script", "x", error) && copy == originalFile,
             "an anchor the game's script doesn't have leaves it alone (%s)", error.c_str());
+
+        {
+            auto dataOf = [&](const std::string &file) {
+                auto b = blocks(file);
+                return b.contains("DATA") ? std::string{ b["DATA"] } : std::string{};
+            };
+            std::vector<char> menuData;
+            VpkReadFile(gameVpk, "panorama/scripts/mainmenu.vts_c", menuData);
+            std::string base(menuData.begin(), menuData.end());
+            std::string before = base, after = base, replaced = base;
+            bool okBefore = ModLoader::PatchResourceTextWithMode(before, "var MainMenu;", "/*BEFORE*/", "before", error);
+            bool okAfter = ModLoader::PatchResourceTextWithMode(after, "var MainMenu;", "/*AFTER*/", "after", error);
+            bool okReplace = ModLoader::PatchResourceTextWithMode(replaced, "var MainMenu;", "var MainMenu; /*REPLACED*/", "replace", error);
+            std::string beforeText = dataOf(before), afterText = dataOf(after), replacedText = dataOf(replaced);
+            CHECK(okBefore && okAfter && okReplace
+                    && beforeText.find("/*BEFORE*/var MainMenu;") != std::string::npos
+                    && afterText.find("var MainMenu;/*AFTER*/") != std::string::npos
+                    && replacedText.find("var MainMenu; /*REPLACED*/") != std::string::npos,
+                "panorama patch modes before/after/replace work on a script fragment");
+
+            std::vector<char> invData;
+            VpkReadFile(gameVpk, "panorama/scripts/mainmenu_inventory.vts_c", invData);
+            std::string inv(invData.begin(), invData.end());
+            bool okMethod = ModLoader::PatchResourceTextWithMode(inv, "function _Init",
+                "function _Init() { /*OVERRIDE*/ }", "override_method", error);
+            std::string invText = dataOf(inv);
+            CHECK(okMethod && invText.find("function _Init() { /*OVERRIDE*/ }") != std::string::npos
+                    && invText.find("function _Init() {\n        if (!_m_InventoryUpdatedHandler)") == std::string::npos,
+                "override_method replaces a method definition without copying the script");
+        }
+
+        // two mods on the same selector: a visible conflict, not last-wins
+        {
+            auto writeFile = [](const std::string &name, std::string_view text) {
+                const std::string path = Platform::DataPath(name);
+                std::filesystem::create_directories(std::filesystem::path{ path }.parent_path());
+                if (FILE *f = Platform::OpenFile(path, "wb"))
+                {
+                    fwrite(text.data(), 1, text.size(), f);
+                    fclose(f);
+                }
+            };
+            std::error_code conflictEc;
+            std::filesystem::remove_all(std::filesystem::path{ Platform::DataPath("mods") }, conflictEc);
+            writeFile("mods\\pan_a\\mod.json", R"({ "id": "pan_a" })");
+            writeFile("mods\\pan_a\\panorama.txt", R"("panorama" { "1" { "file" "panorama/scripts/mainmenu.vts_c" "selector" "var MainMenu;" "patchpoint" "main_menu_root" "mode" "before" "code" "patch.js" } })");
+            writeFile("mods\\pan_a\\patch.js", "/*A*/");
+            writeFile("mods\\pan_b\\mod.json", R"({ "id": "pan_b" })");
+            writeFile("mods\\pan_b\\panorama.txt", R"("panorama" { "1" { "file" "panorama/scripts/mainmenu.vts_c" "selector" "var MainMenu;" "patchpoint" "main_menu_root" "mode" "after" "code" "patch.js" } })");
+            writeFile("mods\\pan_b\\patch.js", "/*B*/");
+            writeFile("mods\\pan_old\\mod.json", R"({ "id": "pan_old" })");
+            writeFile("mods\\pan_old\\panorama.txt", R"("panorama" { "1" { "file" "panorama/scripts/mainmenu.vts_c" "selector" "var MainMenu;" "game_build" "<1.0.0" "code" "patch.js" } })");
+            writeFile("mods\\pan_old\\patch.js", "/*OLD*/");
+            ModLoader::Build();
+            std::vector<ModLoader::ModStatus> conflictStatuses = ModLoader::ModStatuses();
+            auto conflictMod = std::find_if(conflictStatuses.begin(), conflictStatuses.end(), [](const ModLoader::ModStatus &s) { return s.info.folder == "pan_b"; });
+            auto oldVersionMod = std::find_if(conflictStatuses.begin(), conflictStatuses.end(), [](const ModLoader::ModStatus &s) { return s.info.folder == "pan_old"; });
+            CHECK(conflictMod != conflictStatuses.end() && std::any_of(conflictMod->problems.begin(), conflictMod->problems.end(),
+                    [](const ModLoader::ModProblem &problem) { return problem.text.find("panorama patch conflict") != std::string::npos; }),
+                "two mods patching the same named Panorama patchpoint report a conflict");
+            CHECK(oldVersionMod != conflictStatuses.end() && std::any_of(oldVersionMod->problems.begin(), oldVersionMod->problems.end(),
+                    [](const ModLoader::ModProblem &problem) { return problem.text.find("game_build") != std::string::npos; }),
+                "a Panorama patch can constrain its supported game_build");
+            std::filesystem::remove_all(std::filesystem::path{ Platform::DataPath("mods") }, conflictEc);
+        }
 
         // the upgrader is the mod mods\upgrader that ships with cs2_gc: built from the repo the way the
         // game builds the mods (its catalog by rarity: "upgrader_prices" "off", no download in a test)
@@ -2998,6 +3497,469 @@ int main(int argc, char **argv)
             HAuthTicket handle = server->GetAuthSessionTicket(ticket, sizeof(ticket), &size, &identity);
             CHECK(handle == 1234 && FakeGameServer::s_ticketIdentity == &identity, "GetAuthSessionTicket (slot 25) forwards all 4 parameters");
         }
+    }
+
+    printf("[GC events]\n");
+    {
+        GcEventBus &bus = GcEventBus::Get();
+        bus.Reset();
+        std::vector<std::string> order;
+        bus.Subscribe(GcEventType::Purchase, "high", 10, [&](GcEvent &event) {
+            order.push_back("high");
+            event.numbers["price"] = 42;
+        });
+        bus.Subscribe(GcEventType::Purchase, "low", 0, [&](GcEvent &event) {
+            order.push_back("low");
+            event.strings["seen"] = std::to_string(event.numbers["price"]);
+        });
+        GcEvent event;
+        event.type = GcEventType::Purchase;
+        const bool emitted = bus.Emit(event);
+        CHECK(emitted && order.size() == 2 && order[0] == "high" && order[1] == "low" && event.numbers["price"] == 42
+                && event.strings["seen"] == "42",
+            "event handlers run by priority and can change the event");
+
+        bus.Reset();
+        bool lowerRan = false;
+        bus.Subscribe(GcEventType::Purchase, "stop", 10, [](GcEvent &event) { event.cancelled = true; });
+        bus.Subscribe(GcEventType::Purchase, "later", 0, [&](GcEvent &) { lowerRan = true; });
+        event = GcEvent{};
+        event.type = GcEventType::Purchase;
+        const bool notCancelled = bus.Emit(event);
+        CHECK(!notCancelled && event.cancelled && !lowerRan, "a handler can cancel an event and stop later handlers");
+
+        bus.Reset();
+        bool afterError = false;
+        bus.Subscribe(GcEventType::Purchase, "bad", 10, [](GcEvent &) { throw std::runtime_error("boom"); });
+        bus.Subscribe(GcEventType::Purchase, "good", 0, [&](GcEvent &) { afterError = true; });
+        event = GcEvent{};
+        event.type = GcEventType::Purchase;
+        const bool survived = bus.Emit(event);
+        CHECK(survived && afterError && bus.HandlerCount(GcEventType::Purchase) == 1,
+            "a throwing handler is disabled and the other handler still runs");
+
+        bus.Reset();
+        bus.SetHandlerTimeout(std::chrono::milliseconds(5));
+        bool afterTimeout = false;
+        bus.Subscribe(GcEventType::Purchase, "slow", 10, [](GcEvent &) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        });
+        bus.Subscribe(GcEventType::Purchase, "fast", 0, [&](GcEvent &) { afterTimeout = true; });
+        event = GcEvent{};
+        event.type = GcEventType::Purchase;
+        const bool afterSlow = bus.Emit(event);
+        CHECK(afterSlow && afterTimeout && bus.HandlerCount(GcEventType::Purchase) == 1,
+            "a timed-out handler is disabled and the other handler still runs");
+        bus.SetHandlerTimeout(std::chrono::milliseconds(250));
+
+        GcEventType mapped{};
+        CHECK(std::string_view{ GcEventName(GcEventType::CaseOpened) } == "on_case_opened"
+                && GcEventTypeFromName("on_case_opened", mapped) && mapped == GcEventType::CaseOpened
+                && !GcEventTypeFromName("on_nope", mapped),
+            "event names match the documented on_* names");
+        bus.Reset();
+    }
+
+    printf("[CSForge: mod events]\n");
+    {
+        const std::filesystem::path modsRoot{ Platform::DataPath("mods") };
+        std::error_code ec;
+        std::filesystem::remove_all(modsRoot, ec);
+        const std::filesystem::path modDir = modsRoot / "events_test";
+        std::filesystem::create_directories(modDir, ec);
+        auto write = [&](const std::filesystem::path &path, std::string_view text) {
+            FILE *file = Platform::OpenFile(path.string(), "wb");
+            if (file) { fwrite(text.data(), 1, text.size(), file); fclose(file); }
+        };
+        write(modDir / "mod.json", R"({ "id": "events_test", "version": "1.0.0" })");
+        write(modDir / "events.json", R"({"handlers":[
+            {"event":"on_store_price","priority":10,"actions":[{"type":"replace_string","field":"price_sheet","from":"\"price\" \"100\"","to":"\"price\" \"50\""}]},
+            {"event":"on_case_opened","priority":5,"actions":[{"type":"set_number","field":"item_def_index","value":4001}]}
+        ]})");
+
+        GcEventBus &bus = GcEventBus::Get();
+        bus.Reset();
+        LoadModEvents();
+        GcEvent price;
+        price.type = GcEventType::StorePrice;
+        price.strings["price_sheet"] = "\"price\" \"100\"";
+        bus.Emit(price);
+        GcEvent opened;
+        opened.type = GcEventType::CaseOpened;
+        opened.numbers["item_def_index"] = 1;
+        bus.Emit(opened);
+        CHECK(price.strings["price_sheet"] == "\"price\" \"50\"" && opened.numbers["item_def_index"] == 4001,
+            "mod events.json handlers change store prices and case drops");
+        std::filesystem::remove_all(modsRoot, ec);
+        bus.Reset();
+    }
+
+    printf("[CSForge: JS bridge]\n");
+    {
+        constexpr uint64_t SteamId = 76561197960287930ull;
+        GcEventBus &bus = GcEventBus::Get();
+        bus.Reset();
+
+        Inventory inventory{ SteamId };
+        std::vector<uint64_t> bought;
+        inventory.PurchaseItems({ 4001 }, bought);
+        const uint64_t mailboxItem = bought.empty() ? 0 : bought[0];
+        CHECK(mailboxItem != 0, "bridge test has a real item to use as the mailbox");
+
+        GcBridge bridge;
+        bridge.Init();
+
+        CMsgSOCacheSubscribed subscribed;
+        inventory.BuildCacheSubscription(subscribed, 1, false);
+
+        auto floatBits = [](uint32_t value) {
+            const float asFloat = static_cast<float>(value);
+            uint32_t bits{};
+            memcpy(&bits, &asFloat, sizeof(bits));
+            return bits;
+        };
+
+        auto sendRequest = [&](std::string_view json, bool asFloatBits) {
+            InventoryChangeMessages scratch;
+            const uint32_t magic = asFloatBits ? floatBits(0xFFFE) : 0xFFFE;
+            bool handled = bridge.HandleAttribute(mailboxItem, 73, magic, inventory, scratch);
+            for (size_t i = 0; i < json.size(); i += 2)
+            {
+                const uint32_t chunk = static_cast<uint8_t>(json[i])
+                    | ((i + 1 < json.size() ? static_cast<uint8_t>(json[i + 1]) : 0u) << 8);
+                handled = bridge.HandleAttribute(mailboxItem, 73, asFloatBits ? floatBits(chunk) : chunk, inventory, scratch)
+                    && handled;
+            }
+            handled = bridge.HandleAttribute(mailboxItem, 268, magic, inventory, scratch) && handled;
+            return handled;
+        };
+
+        auto readMailbox = [&](uint64_t itemId) {
+            CMsgSOCacheSubscribed cache;
+            inventory.BuildCacheSubscription(cache, 1, false);
+            for (const auto &object : cache.objects())
+            {
+                if (object.type_id() != SOTypeItem)
+                {
+                    continue;
+                }
+                for (const std::string &data : object.object_data())
+                {
+                    CSOEconItem item;
+                    if (!item.ParseFromString(data) || item.id() != itemId)
+                    {
+                        continue;
+                    }
+                    if (item.has_custom_name() && !item.custom_name().empty())
+                    {
+                        return item.custom_name();
+                    }
+                    for (const auto &attribute : item.attribute())
+                    {
+                        if (attribute.def_index() == FromEnum(AttributeDefIndex::CustomName))
+                        {
+                            CAttribute_String parsed;
+                            if (parsed.ParseFromString(attribute.value_bytes()))
+                            {
+                                return parsed.value();
+                            }
+                        }
+                    }
+                }
+            }
+            return std::string{};
+        };
+
+        auto ack = [&]() {
+            InventoryChangeMessages restore;
+            bridge.HandleAttribute(mailboxItem, 268, floatBits(0xFFFD), inventory, restore);
+        };
+
+        auto readFileText = [](const std::string &path) {
+            std::string text;
+            if (FILE *file = Platform::OpenFile(path.c_str(), "rb"))
+            {
+                fseek(file, 0, SEEK_END);
+                const long size = ftell(file);
+                fseek(file, 0, SEEK_SET);
+                if (size > 0)
+                {
+                    text.resize(static_cast<size_t>(size));
+                    fread(text.data(), 1, text.size(), file);
+                }
+                fclose(file);
+            }
+            return text;
+        };
+
+        const std::string ping = R"({"id":1,"method":"ping","params":{}})";
+        CHECK(sendRequest(ping, true), "bridge accepts a request split into chunks sent as float bits");
+
+        InventoryChangeMessages mailbox;
+        CHECK(bridge.Flush(inventory, mailbox), "bridge sends the ping response into the mailbox");
+        const std::string pingName = readMailbox(mailboxItem);
+        CHECK(pingName.rfind("CSFB1:", 0) == 0 && pingName.find("\"pong\":true") != std::string::npos
+                && pingName.find("\"id\":1") != std::string::npos,
+            "the mailbox carries the response JSON (%s)", pingName.c_str());
+        CHECK(readFileText(Platform::DataPath("inventory.txt")).find("CSFB1:") == std::string::npos,
+            "the mailbox name is not written to inventory.txt");
+        CHECK(bridge.HasPendingMessage(), "bridge waits for the ack before the next message");
+        CHECK(!bridge.Flush(inventory, mailbox), "nothing is sent while a message is unacknowledged");
+
+        ack();
+        CHECK(!bridge.HasPendingMessage() && readMailbox(mailboxItem).empty(),
+            "after the ack the original name comes back");
+
+        // subscription and a real GC event on the way out
+        CHECK(sendRequest(R"({"id":2,"method":"subscribe","params":{"events":["on_purchase"]}})", false)
+                && bridge.Flush(inventory, mailbox),
+            "bridge subscribes a mod to GC events");
+        const std::string subscribeName = readMailbox(mailboxItem);
+        CHECK(subscribeName.find("\"on_purchase\"") != std::string::npos, "subscribe response lists the events");
+        ack();
+
+        std::vector<uint64_t> more;
+        inventory.PurchaseItems({ 4001 }, more);
+        CHECK(bridge.QueuedMessages() == 1, "a subscribed GC event is queued for the browser (%zu)", bridge.QueuedMessages());
+        CHECK(bridge.Flush(inventory, mailbox), "bridge sends the event");
+        const std::string eventName = readMailbox(mailboxItem);
+        CHECK(eventName.find("\"kind\":\"event\"") != std::string::npos
+                && eventName.find("\"event\":\"on_purchase\"") != std::string::npos,
+            "the mailbox carries on_purchase (%s)", eventName.c_str());
+        ack();
+
+        CHECK(sendRequest(R"({"id":21,"method":"subscribe","params":{"events":["on_item_changed"]}})", false)
+                && bridge.Flush(inventory, mailbox),
+            "bridge subscribes to on_item_changed");
+        CHECK(readMailbox(mailboxItem).find("\"on_item_changed\"") != std::string::npos
+                && bridge.QueuedMessages() == 0,
+            "the bridge's own subscribe response doesn't queue on_item_changed (%zu)", bridge.QueuedMessages());
+        ack();
+
+        // sending a message changes the item's custom name; the bridge's own on_item_changed must
+        // not bounce back as an event
+        CHECK(sendRequest(R"({"id":3,"method":"ping","params":{}})", false) && bridge.Flush(inventory, mailbox),
+            "bridge sends another response");
+        ack();
+        CHECK(bridge.QueuedMessages() == 0,
+            "the bridge's own item change is not queued as on_item_changed (%zu)", bridge.QueuedMessages());
+
+        // RPC into events.json / C++ handlers
+        std::string rpcMethod, rpcParams;
+        bus.Subscribe(GcEventType::Bridge, "rpc_test", 0, [&](GcEvent &event) {
+            rpcMethod = event.strings["method"];
+            rpcParams = event.strings["params"];
+            event.strings["result"] = "pong";
+        });
+        CHECK(sendRequest(R"({"id":4,"method":"invoke","params":{"method":"hello","params":{"x":1}}})", true)
+                && bridge.Flush(inventory, mailbox),
+            "bridge sends an invoke request");
+        const std::string rpcName = readMailbox(mailboxItem);
+        CHECK(rpcMethod == "hello" && rpcParams.find("\"x\":1") != std::string::npos
+                && rpcName.find("\"method\":\"hello\"") != std::string::npos
+                && rpcName.find("\"result\":\"pong\"") != std::string::npos,
+            "invoke reaches the on_bridge handler and its result goes back (%s / %s)", rpcMethod.c_str(), rpcName.c_str());
+        ack();
+
+        // a request from another item is swallowed, not forwarded to the upgrader, and doesn't
+        // change the bound mailbox
+        InventoryChangeMessages ignored;
+        const bool strangerHandled = bridge.HandleAttribute(0xdeadbeefull, 73, 0xFFFE, inventory, ignored)
+            && bridge.HandleAttribute(0xdeadbeefull, 268, 0xFFFE, inventory, ignored);
+        CHECK(strangerHandled && bridge.QueuedMessages() == 0 && bridge.BoundItem() == mailboxItem,
+            "a request from an item the bridge isn't attached to is ignored");
+
+        InventoryChangeMessages other;
+        CHECK(!bridge.HandleAttribute(mailboxItem, 73, 1500, inventory, other)
+                && !bridge.HandleAttribute(mailboxItem, 268, 3, inventory, other),
+            "ordinary upgrader values pass through the bridge untouched");
+
+        bridge.Shutdown();
+        bus.Reset();
+    }
+
+    printf("[CSForge: Lua runtime]\n");
+    {
+        constexpr uint64_t SteamId = 76561197960287930ull;
+        const std::filesystem::path modsRoot{ Platform::DataPath("mods") };
+        std::error_code ec;
+        std::filesystem::remove_all(modsRoot, ec);
+        const std::filesystem::path modDir = modsRoot / "lua_test";
+        const std::filesystem::path scriptsDir = modDir / "scripts";
+        std::filesystem::create_directories(scriptsDir, ec);
+
+        auto write = [&](const std::filesystem::path &path, std::string_view text) {
+            FILE *file = Platform::OpenFile(path.string(), "wb");
+            if (file)
+            {
+                fwrite(text.data(), 1, text.size(), file);
+                fclose(file);
+            }
+        };
+        auto readText = [](const std::string &path) {
+            std::string text;
+            if (FILE *file = Platform::OpenFile(path, "rb"))
+            {
+                fseek(file, 0, SEEK_END);
+                const long size = ftell(file);
+                fseek(file, 0, SEEK_SET);
+                if (size > 0)
+                {
+                    text.resize(static_cast<size_t>(size));
+                    fread(text.data(), 1, text.size(), file);
+                }
+                fclose(file);
+            }
+            return text;
+        };
+
+        write(modDir / "mod.json", R"({ "id": "lua_test", "version": "1.0.0" })");
+        write(scriptsDir / "01_core.lua", R"LUA(
+local boot = (csforge.storage.get("boot") or 0) + 1
+csforge.storage.set("boot", boot)
+csforge.storage.set("sandbox", tostring(io == nil and os == nil and debug == nil and package == nil and dofile == nil and loadfile == nil and load == nil))
+csforge.storage.set("encoded", csforge.json.encode({ 1, 2, a = "x" }))
+local decoded = csforge.json.decode('{"n":5,"ok":true,"arr":[1,2]}')
+csforge.storage.set("decoded", { n = decoded.n, ok = decoded.ok, len = #decoded.arr })
+
+local purchases = 0
+csforge.on("on_purchase", function(strings, numbers)
+    purchases = purchases + 1
+    csforge.storage.set("seen_purchase", purchases)
+    csforge.storage.set("last_purchase_def", numbers.def_index or 0)
+end)
+
+csforge.after(0.02, function()
+    csforge.storage.set("items_before", csforge.inventory.count())
+    local ids = csforge.inventory.add_item(4001, 1)
+    csforge.storage.set("added_id", ids[1] or 0)
+    csforge.storage.set("items_after", csforge.inventory.count())
+    csforge.storage.set("items_len", #csforge.inventory.items())
+    csforge.after(0, function() csforge.storage.set("done", 1) end)
+end)
+
+csforge.after(0.04, function()
+    csforge.emit("on_purchase", { note = "lua" }, { def_index = 777 })
+    csforge.storage.set("emitted", 1)
+end)
+)LUA");
+        write(scriptsDir / "02_errors.lua", R"LUA(
+csforge.after(0, function() error("timer boom") end)
+csforge.after(0, function()
+    local x = 0
+    while true do x = x + 1 end
+end)
+csforge.on("on_purchase", function() error("handler boom") end)
+csforge.after(0.03, function() csforge.storage.set("survived", 1) end)
+)LUA");
+
+        GcEventBus &bus = GcEventBus::Get();
+        bus.Reset();
+        Inventory inventory{ SteamId };
+        LuaRuntime lua;
+        lua.Init(inventory);
+        CHECK(lua.HasScripts() && lua.ScriptCount() == 2, "lua loads the mod's scripts (%zu)", lua.ScriptCount());
+
+        auto storage = [&]() {
+            ModLoader::JsonValue root;
+            std::string error;
+            ModLoader::ParseJson(readText(Platform::DataPath("mods/_state/lua_test.json")), root, error);
+            return root;
+        };
+        auto numberAt = [&](const ModLoader::JsonValue &root, std::string_view key) -> int64_t {
+            const ModLoader::JsonValue *value = root.Find(key);
+            if (!value || value->type != ModLoader::JsonValue::Type::Number)
+            {
+                return -1;
+            }
+            int64_t result = 0;
+            std::from_chars(value->text.data(), value->text.data() + value->text.size(), result);
+            return result;
+        };
+        auto stringAt = [&](const ModLoader::JsonValue &root, std::string_view key) {
+            const ModLoader::JsonValue *value = root.Find(key);
+            return value && value->type == ModLoader::JsonValue::Type::String ? value->text : std::string{};
+        };
+
+        auto tickUntil = [&](auto &&condition, int tries) {
+            std::vector<InventoryChangeMessages> out;
+            for (int i = 0; i < tries && !condition(); i++)
+            {
+                lua.Tick(out);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return condition();
+        };
+
+        ModLoader::JsonValue root = storage();
+        CHECK(numberAt(root, "boot") == 1 && stringAt(root, "sandbox") == "true",
+            "lua runs in the sandbox on load (boot=%lld sandbox=%s)", static_cast<long long>(numberAt(root, "boot")), stringAt(root, "sandbox").c_str());
+        CHECK(stringAt(root, "encoded").find("\"a\":\"x\"") != std::string::npos,
+            "csforge.json encode handles values (%s)", stringAt(root, "encoded").c_str());
+        const ModLoader::JsonValue *decoded = root.Find("decoded");
+        const ModLoader::JsonValue *decodedN = decoded ? decoded->Find("n") : nullptr;
+        const ModLoader::JsonValue *decodedOk = decoded ? decoded->Find("ok") : nullptr;
+        const ModLoader::JsonValue *decodedLen = decoded ? decoded->Find("len") : nullptr;
+        CHECK(decodedN && decodedN->text == "5" && decodedOk && decodedOk->boolean && decodedLen && decodedLen->text == "2",
+            "csforge.json decodes objects, booleans and arrays");
+
+        CHECK(tickUntil([&]() { return numberAt(storage(), "done") == 1; }, 200), "timers fire from Tick");
+        root = storage();
+        CHECK(numberAt(root, "seen_purchase") >= 1 && numberAt(root, "last_purchase_def") >= 4001,
+            "on_purchase handlers see GC events (seen=%lld def=%lld)", static_cast<long long>(numberAt(root, "seen_purchase")), static_cast<long long>(numberAt(root, "last_purchase_def")));
+        CHECK(numberAt(root, "added_id") != 0 && numberAt(root, "items_after") == numberAt(root, "items_before") + 1
+                && numberAt(root, "items_len") == numberAt(root, "items_after"),
+            "csforge.inventory.add_item creates an item and returns its id (%lld)", static_cast<long long>(numberAt(root, "added_id")));
+        CHECK(tickUntil([&]() {
+                root = storage();
+                return numberAt(root, "emitted") == 1 && numberAt(root, "last_purchase_def") == 777 && numberAt(root, "survived") == 1;
+            }, 200),
+            "errors and an instruction-limit loop don't stop other timers or events (survived=%lld def=%lld)",
+            static_cast<long long>(numberAt(storage(), "survived")), static_cast<long long>(numberAt(storage(), "last_purchase_def")));
+        CHECK(inventory.ItemSummaries().size() >= 1, "the Lua-created item is in the inventory (%zu items)", inventory.ItemSummaries().size());
+
+        // hot reload: a changed script is picked up without restarting the runtime
+        std::filesystem::remove(scriptsDir / "02_errors.lua", ec);
+        write(scriptsDir / "01_core.lua", R"LUA(
+csforge.storage.set("reloaded", 1)
+csforge.after(0.01, function() csforge.storage.set("reload_timer", 1) end)
+)LUA");
+        std::error_code timeEc;
+        std::filesystem::last_write_time(scriptsDir / "01_core.lua",
+            std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5), timeEc);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        CHECK(tickUntil([&]() {
+                root = storage();
+                return numberAt(root, "reloaded") == 1 && numberAt(root, "reload_timer") == 1;
+            }, 100),
+            "editing a script reloads it on the next Tick (%lld/%lld)",
+            static_cast<long long>(numberAt(storage(), "reloaded")), static_cast<long long>(numberAt(storage(), "reload_timer")));
+        root = storage();
+        CHECK(numberAt(root, "boot") == 1 && bus.HandlerCount(GcEventType::Purchase) == 0,
+            "reload keeps storage and drops the old handlers (boot=%lld handlers=%zu)",
+            static_cast<long long>(numberAt(root, "boot")), bus.HandlerCount(GcEventType::Purchase));
+
+        // syntax errors are reported and don't take the runtime down
+        write(scriptsDir / "bad.lua", "this is not lua !!!");
+        std::string error;
+        CHECK(!lua.Reload(error) && error.find("bad.lua") != std::string::npos && lua.HasScripts(),
+            "Reload reports a broken script and keeps the rest (%s)", error.c_str());
+        std::filesystem::remove(scriptsDir / "bad.lua", ec);
+        CHECK(lua.Reload(error), "Reload succeeds once the broken script is fixed (%s)", error.c_str());
+        std::vector<InventoryChangeMessages> afterReload;
+        lua.Tick(afterReload);
+        CHECK(numberAt(storage(), "reloaded") == 1, "a successful Reload runs the scripts again");
+
+        // storage.set(nil) removes a key and saves
+        write(scriptsDir / "01_core.lua", "csforge.storage.set(\"gone\", 1) csforge.storage.set(\"gone\", nil) csforge.after(0, function() csforge.storage.set(\"alive\", 1) end)");
+        CHECK(lua.Reload(error) && tickUntil([&]() { return numberAt(storage(), "alive") == 1; }, 50),
+            "storage survives remove-and-set through Reload");
+        CHECK(storage().Find("gone") == nullptr, "storage.set(key, nil) removes the key");
+
+        lua.Shutdown();
+        CHECK(bus.HandlerCount(GcEventType::Purchase) == 0, "Shutdown unsubscribes the Lua handlers");
+        bus.Reset();
+        std::filesystem::remove_all(modsRoot, ec);
     }
 
     printf("\n%s (%d failures)\n", s_failures ? "FAILED" : "PASSED", s_failures);

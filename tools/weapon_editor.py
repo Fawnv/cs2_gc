@@ -40,6 +40,7 @@ sys.path.insert(0, HERE)
 import make_music_mod as mmm  # noqa: E402  (add_inventory_item, cs2_running, kv_string)
 import make_skin_mod as msm  # noqa: E402  (Game, Mod, slug, ICON_W/H, ICON_BASE, encode_icon)
 import mesh_inputs as mi  # noqa: E402
+from mod_manifest import write_manifest  # noqa: E402
 import source2 as s2  # noqa: E402
 import weapon_model as wm  # noqa: E402  (obj / glb / gltf -> .vmdl_c)
 from gen_invedit_catalog import load_localization  # noqa: E402
@@ -941,7 +942,9 @@ class WeaponEditor:
                 donor = self.donor(w["donor"])
                 # the base's own teams: an AK is terrorist-only in the game, and declaring both would
                 # give CTs a weapon the client has no loadout slot for
-                users = self.game.resolved(donor.item, "used_by_classes")
+                users = ({"terrorists": "1", "counter-terrorists": "1"}
+                         if donor.category == "melee"
+                         else self.game.resolved(donor.item, "used_by_classes"))
                 if not isinstance(users, dict) or not users:
                     users = {"terrorists": "1", "counter-terrorists": "1"}
                 # a knife is the game's unusual melee item; any other weapon copies the base's prefab
@@ -984,12 +987,7 @@ class WeaponEditor:
                 f.write(f'\t\t"{_token(w["weaponName"])}"\t\t"{mmm.kv_string(w["name"])}"\n')
                 f.write(f'\t\t"{_token(w["weaponName"])}_Desc"\t\t"{mmm.kv_string(w["description"])}"\n')
             f.write("\t}\n}\n")
-        path = os.path.join(self.mod.dir, "mod.txt")
-        if not os.path.exists(path):
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write("// made by tools\\weapon_editor.py\n\"mod\"\n{\n")
-                f.write(f'\t"name"\t\t"{mmm.kv_string(self.mod_name)}"\n\t"description"\t"custom weapons"\n')
-                f.write('\t"enabled"\t"1"\n\t"priority"\t"15"\n}\n')
+        write_manifest(self.mod.dir, self.mod_name, "custom weapons", 15, replace=False)
 
     def color_source(self, slug, must_exist=True):
         path = os.path.join(self.mod.dir, "sources", slug + "_color.png")
@@ -1214,7 +1212,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--cs2", help="CS2 folder (found through Steam when not given)")
     ap.add_argument("--data", default=os.path.join(REPO, "release", "cs2_gc"), help="cs2_gc data folder")
-    ap.add_argument("--mod-name", default="Custom weapons", help="mod name in mod.txt (for a new mod)")
+    ap.add_argument("--mod-name", default="Custom weapons", help="mod name in mod.json (for a new mod)")
     ap.add_argument("--port", type=int, default=13003)
     ap.add_argument("--no-browser", action="store_true", help="don't open the page")
     ap.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)

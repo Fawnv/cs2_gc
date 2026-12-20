@@ -34,6 +34,7 @@ import make_skin_mod as msm  # noqa: E402
 import source2 as s2  # noqa: E402
 from gen_invedit_catalog import painted_rarity, parse_kv, to_dict  # noqa: E402
 from make_music_mod import add_inventory_item, cs2_running, kv_string  # noqa: E402
+from mod_manifest import write_manifest  # noqa: E402
 
 FIRST_DEF = 40000  # the game's item definitions end at about 30100
 FIRST_SERIES = 10001  # "set supply crate series", the game's are below 500
@@ -174,12 +175,7 @@ class Cases:
         with open(os.path.join(self.dir, "localization.txt"), "w", encoding="utf-8", newline="\n") as f:
             f.write("// made by tools\\make_case_mod.py\n\"lang\"\n{\n\t\"Tokens\"\n\t{\n")
             f.write("".join(f'\t\t"{key}"\t\t"{text}"\n' for key, text in tokens) + "\t}\n}\n")
-        path = os.path.join(self.dir, "mod.txt")
-        if not os.path.exists(path):
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write("// made by tools\\make_case_mod.py\n\"mod\"\n{\n")
-                f.write(f'\t"name"\t\t"{kv_string(mod_name)}"\n\t"description"\t"cases with custom skins"\n')
-                f.write(f'\t"enabled"\t"1"\n\t"priority"\t"{priority}"\n}}\n')
+        write_manifest(self.dir, mod_name, "cases with custom skins", priority, replace=False)
 
 
 def encode_icon(picture, template_blob):

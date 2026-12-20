@@ -1,0 +1,70 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://csforge.local/schemas/mod.schema.json",
+  "title": "CSForge mod manifest (mod.json)",
+  "description": "Manifest v2 read by the CSForge mod loader (cs2_gc/mod_manifest.cpp). Unknown fields are ignored with a warning in gc_log.txt.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+      "not": { "enum": [".", ".."] },
+      "description": "Unique mod id used by depends, conflicts and load_after/load_before. Defaults to the folder name."
+    },
+    "name": { "type": "string", "description": "Display name shown in the Mods tab." },
+    "author": { "type": "string", "description": "Mod author." },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]+){0,3}$",
+      "description": "Semver-like version (1 to 4 dot-separated numbers), e.g. 1.2.0. Required for publish."
+    },
+    "description": { "type": "string", "description": "Short description shown in the Mods tab." },
+    "api": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1,
+      "description": "CSForge API version the mod was made for; cs2_gc currently has API 1. Newer mods are refused with a reason."
+    },
+    "enabled": { "type": "boolean", "default": true, "description": "Load the mod (the Mods tab can change this)." },
+    "priority": { "type": "integer", "default": 0, "description": "Tie-breaker for load order and file overrides; higher wins files, later loads." },
+    "game_build": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Version range matched against PatchVersion in game\\csgo\\steam.inf, e.g. >=1.42.0 <1.43.0. Supports = > >= < <=, ^, ~, 1.2.*, *, comma/space AND and || OR."
+    },
+    "depends": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/dependency" },
+      "description": "Required mods: \"id\" or \"id >=1.0.0\". A missing or disabled dependency blocks the mod."
+    },
+    "optional_depends": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/dependency" },
+      "description": "Optional mods: ordering edge when present, warnings on a missing/version mismatch, never blocks."
+    },
+    "conflicts": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/dependency" },
+      "description": "Mods this mod can't load with: both sides are blocked when the versions match."
+    },
+    "load_after": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[^\\s]+$" },
+      "description": "Other mod ids that should load before this mod."
+    },
+    "load_before": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[^\\s]+$" },
+      "description": "Other mod ids that should load after this mod."
+    }
+  },
+  "definitions": {
+    "dependency": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\s<>=^~]+(\\s+(=|>|>=|<|<=|\\^|~)?\\s*[0-9*][0-9.*]*([^|]*\\|\\|[^|]*)?)?$",
+      "description": "Mod id optionally followed by a version range, e.g. \"upgrader >=1.0.0\"."
+    }
+  }
+}

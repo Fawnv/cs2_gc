@@ -3,6 +3,7 @@
 #include "case_opening.h"
 #include "config.h"
 #include "gc_const.h"
+#include "gc_events.h"
 #include "inventory_messages.h"
 #include "inventory_modify.h"
 #include "keyvalue.h"
@@ -265,6 +266,21 @@ InventoryChangeMessages Inventory::FinishChanges(
     BuildSOCacheMessages(modify, m_clientCache, messages.client, false);
     BuildSOCacheMessages(modify, m_gameServerCache, messages.gameServer, true);
 
+    for (const auto &[lowId, change] : modify.m_itemChanges)
+    {
+        const uint64_t itemId = ComposeItemId(AccountId(), lowId);
+        GcEvent changedEvent;
+        changedEvent.type = GcEventType::ItemChanged;
+        changedEvent.numbers["item_id"] = static_cast<int64_t>(itemId);
+        changedEvent.numbers["change"] = static_cast<int64_t>(change);
+        if (const Item *item = FindItem(itemId))
+        {
+            changedEvent.numbers["def_index"] = FromEnum(item->DefIndex());
+            changedEvent.numbers["rarity"] = FromEnum(item->GetRarity());
+        }
+        GcEventBus::Get().Emit(changedEvent);
+    }
+
     if (customizationType.has_value())
     {
         messages.notification.mutable_item_id()->Assign(customizationItemIds.begin(), customizationItemIds.end());
@@ -519,6 +535,21 @@ Item &Inventory::CreateItem(InventoryModify &modify, ItemDesc &&desc)
     uint32_t lowId = GetLowItemId(0);
     uint64_t itemId = ComposeItemId(AccountId(), lowId);
 
+    GcEvent createdEvent;
+    createdEvent.type = GcEventType::ItemCreated;
+    createdEvent.numbers["item_id"] = static_cast<int64_t>(itemId);
+    createdEvent.numbers["def_index"] = FromEnum(desc.defIndex);
+    createdEvent.numbers["rarity"] = FromEnum(desc.rarity);
+    createdEvent.numbers["quality"] = FromEnum(desc.quality);
+    createdEvent.numbers["origin"] = desc.origin;
+    GcEventBus::Get().Emit(createdEvent);
+    if (auto it = createdEvent.numbers.find("def_index"); it != createdEvent.numbers.end() && it->second > 0)
+        desc.defIndex = ToEnum<ItemDefIndex>(static_cast<uint32_t>(it->second));
+    if (auto it = createdEvent.numbers.find("rarity"); it != createdEvent.numbers.end() && it->second > 0)
+        desc.rarity = ToEnum<Rarity>(static_cast<int>(it->second));
+    if (auto it = createdEvent.numbers.find("quality"); it != createdEvent.numbers.end() && it->second >= 0)
+        desc.quality = ToEnum<Quality>(static_cast<int>(it->second));
+
     // this will succeed, GetLowItemId confirmed there are no collisions
     auto [it, inserted] = m_items.try_emplace(itemId, lowId, std::move(desc));
     assert(inserted);
@@ -593,10 +624,26 @@ void Inventory::ReadFromFile()
     FixPaintedQualities();
     FixStatTrakStorageUnits();
     RefreshCarePackage();
+
+    GcEvent loadEvent;
+    loadEvent.type = GcEventType::InventoryLoad;
+    loadEvent.numbers["items"] = static_cast<int64_t>(m_items.size());
+    loadEvent.numbers["default_equips"] = static_cast<int64_t>(m_defaultEquips.size());
+    GcEventBus::Get().Emit(loadEvent);
 }
 
 void Inventory::WriteToFile() const
 {
+    GcEvent saveEvent;
+    saveEvent.type = GcEventType::InventorySave;
+    saveEvent.numbers["items"] = static_cast<int64_t>(m_items.size());
+    saveEvent.numbers["default_equips"] = static_cast<int64_t>(m_defaultEquips.size());
+    if (!GcEventBus::Get().Emit(saveEvent))
+    {
+        Platform::Print("Inventory save cancelled by an event handler\n");
+        return;
+    }
+
     Platform::Print("Writing inventory to {} ({} items, {} default equips)\n",
         InventoryFilePath(),
         m_items.size(),
@@ -1220,6 +1267,21 @@ InventoryChangeMessages Inventory::UnlockCrate(uint64_t crateId, uint64_t keyId)
         return {};
     }
 
+    GcEvent openedEvent;
+    openedEvent.type = GcEventType::CaseOpened;
+    openedEvent.numbers["crate_def_index"] = FromEnum(crate->DefIndex());
+    openedEvent.numbers["item_def_index"] = FromEnum(temp.defIndex);
+    openedEvent.numbers["rarity"] = FromEnum(temp.rarity);
+    if (!GcEventBus::Get().Emit(openedEvent))
+    {
+        Platform::Print("Case opening cancelled by an event handler\n");
+        return {};
+    }
+    if (auto it = openedEvent.numbers.find("item_def_index"); it != openedEvent.numbers.end() && it->second > 0)
+        temp.defIndex = ToEnum<ItemDefIndex>(static_cast<uint32_t>(it->second));
+    if (auto it = openedEvent.numbers.find("rarity"); it != openedEvent.numbers.end() && it->second > 0)
+        temp.rarity = ToEnum<Rarity>(static_cast<int>(it->second));
+
     InventoryModify modify;
     Item &item = CreateItem(modify, std::move(temp));
     uint64_t itemId = item.FullIdFor(AccountId());
@@ -1366,6 +1428,21 @@ InventoryChangeMessages Inventory::TradeUp(uint32_t recipe, std::span<const uint
     {
         return {};
     }
+
+    GcEvent craftEvent;
+    craftEvent.type = GcEventType::Craft;
+    craftEvent.numbers["recipe"] = recipe;
+    craftEvent.numbers["def_index"] = FromEnum(desc.defIndex);
+    craftEvent.numbers["rarity"] = FromEnum(desc.rarity);
+    if (!GcEventBus::Get().Emit(craftEvent))
+    {
+        Platform::Print("Craft cancelled by an event handler\n");
+        return {};
+    }
+    if (auto it = craftEvent.numbers.find("def_index"); it != craftEvent.numbers.end() && it->second > 0)
+        desc.defIndex = ToEnum<ItemDefIndex>(static_cast<uint32_t>(it->second));
+    if (auto it = craftEvent.numbers.find("rarity"); it != craftEvent.numbers.end() && it->second > 0)
+        desc.rarity = ToEnum<Rarity>(static_cast<int>(it->second));
 
     InventoryModify modify;
     Item &created = CreateItem(modify, std::move(desc));
@@ -1770,6 +1847,63 @@ InventoryChangeMessages Inventory::IncrementKillCountAttribute(uint64_t itemId, 
     return FinishChanges(modify);
 }
 
+InventoryChangeMessages Inventory::SetTransientCustomName(uint64_t itemId, std::optional<std::string> name)
+{
+    auto it = m_items.find(itemId);
+    if (it == m_items.end())
+    {
+        return {};
+    }
+
+    InventoryModify modify;
+    it->second.SetTransientCustomName(std::move(name));
+    modify.MarkItemUpdated(it->second.LowId());
+    return FinishChanges(modify);
+}
+
+bool Inventory::HasItem(uint64_t itemId) const
+{
+    return m_items.contains(itemId);
+}
+
+std::vector<Inventory::ItemSummary> Inventory::ItemSummaries() const
+{
+    std::vector<ItemSummary> out;
+    out.reserve(m_items.size());
+    const uint32_t accountId = AccountId();
+
+    for (const auto &[id, item] : m_items)
+    {
+        ItemSummary summary{};
+        summary.id = item.FullIdFor(accountId);
+        summary.defIndex = FromEnum(item.DefIndex());
+        summary.rarity = FromEnum(item.GetRarity());
+        summary.quality = FromEnum(item.GetDesc().quality);
+        summary.statTrak = item.HasAttribute(AttributeDefIndex::KillEater);
+
+        for (const ItemAttribute &attribute : item.GetDesc().attributes)
+        {
+            if (attribute.DefIndex() == AttributeDefIndex::TexturePrefab)
+            {
+                if (const float *value = std::get_if<float>(&attribute.Value()))
+                    summary.paintKit = static_cast<uint32_t>(*value);
+                else if (const uint32_t *value = std::get_if<uint32_t>(&attribute.Value()))
+                    summary.paintKit = *value;
+            }
+            else if (attribute.DefIndex() == AttributeDefIndex::TextureWear)
+            {
+                if (const float *value = std::get_if<float>(&attribute.Value()))
+                    summary.wear = *value;
+            }
+        }
+
+        out.push_back(summary);
+    }
+
+    std::sort(out.begin(), out.end(), [](const ItemSummary &a, const ItemSummary &b) { return a.id < b.id; });
+    return out;
+}
+
 InventoryChangeMessages Inventory::NameItem(uint64_t nameTagId, uint64_t itemId, std::string_view name)
 {
     InventoryModify modify;
@@ -2094,6 +2228,18 @@ InventoryChangeMessages Inventory::PurchaseItems(const std::vector<uint32_t> &de
 
     for (uint32_t defIndex : defIndexes)
     {
+        GcEvent purchaseEvent;
+        purchaseEvent.type = GcEventType::Purchase;
+        purchaseEvent.numbers["def_index"] = defIndex;
+        purchaseEvent.numbers["quantity"] = 1;
+        if (!GcEventBus::Get().Emit(purchaseEvent))
+        {
+            Platform::Print("Purchase of def {} cancelled by an event handler\n", defIndex);
+            continue;
+        }
+        if (auto it = purchaseEvent.numbers.find("def_index"); it != purchaseEvent.numbers.end() && it->second > 0)
+            defIndex = static_cast<uint32_t>(it->second);
+
         std::vector<ItemDesc> descs;
         std::vector<ItemDesc> casketedDescs;
         m_itemSchema.GetPurchaseItemDescs(ToEnum<ItemDefIndex>(defIndex), descs, casketedDescs);

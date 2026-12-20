@@ -1,7 +1,11 @@
 #include "stdafx.h"
 #include "gc_client.h"
 #include "config.h"
+#include "gc_bridge.h"
+#include "gc_events.h"
+#include "gc_lua.h"
 #include "gc_message.h"
+#include "gc_mod_events.h"
 #include "graffiti.h"
 #include "inventory_messages.h"
 #include "keyvalue.h"
@@ -26,6 +30,9 @@ ClientGC::ClientGC(uint64_t steamId)
 {
     // also called from ServerGC's constructor
     Graffiti::Initialize();
+    LoadModEvents();
+    m_bridge.Init();
+    m_lua.Init(m_inventory);
 
     StartThread();
 
@@ -35,6 +42,8 @@ ClientGC::ClientGC(uint64_t steamId)
 ClientGC::~ClientGC()
 {
     StopThread();
+    m_lua.Shutdown();
+    m_bridge.Shutdown();
 
     // closing the game from the end of match scoreboard still counts
     std::optional<MatchSummary> match = m_matchTracker.End(static_cast<uint32_t>(time(nullptr)));
@@ -87,6 +96,19 @@ void ClientGC::HandleMessage(uint32_t type, const void *data, uint32_t size)
     {
         assert(false);
         return;
+    }
+
+    {
+        GcEvent messageEvent;
+        messageEvent.type = GcEventType::GcMessage;
+        messageEvent.numbers["type"] = messageRead.TypeUnmasked();
+        messageEvent.numbers["size"] = size;
+        messageEvent.strings["message"] = MessageName(messageRead.TypeUnmasked());
+        if (!GcEventBus::Get().Emit(messageEvent))
+        {
+            Platform::Print("ClientGC: message {} cancelled by an event handler\n", MessageName(messageRead.TypeUnmasked()));
+            return;
+        }
     }
 
     if (messageRead.IsProtobuf())
@@ -403,6 +425,22 @@ void ClientGC::AwardMatchXp(const MatchSummary &match, bool send)
         return;
     }
 
+    GcEvent matchEvent;
+    matchEvent.type = GcEventType::MatchEnd;
+    matchEvent.strings["mode"] = match.mode;
+    matchEvent.strings["map"] = match.map;
+    matchEvent.numbers["base_xp"] = baseXp;
+    matchEvent.numbers["rounds_won"] = match.roundsWon;
+    matchEvent.numbers["rounds_lost"] = match.roundsLost;
+    matchEvent.numbers["seconds"] = match.seconds;
+    if (!GcEventBus::Get().Emit(matchEvent))
+    {
+        Platform::Print("Match xp cancelled by an event handler\n");
+        return;
+    }
+    if (auto it = matchEvent.numbers.find("base_xp"); it != matchEvent.numbers.end() && it->second > 0)
+        baseXp = static_cast<uint32_t>(it->second);
+
     std::string reason = std::format("{} on {}, {}:{} in {} min", match.mode, match.map, match.roundsWon,
         match.roundsLost, match.seconds / 60);
     InventoryChangeMessages messages = m_inventory.AddMatchXp(baseXp, reason);
@@ -452,6 +490,22 @@ void ClientGC::InventoryUpdate()
     if (m_inventory.Update(changeMessages))
     {
         SendInventoryChangeMessages(changeMessages);
+    }
+
+    InventoryChangeMessages bridgeMessages;
+    if (m_bridge.Flush(m_inventory, bridgeMessages))
+    {
+        SendInventoryChangeMessages(bridgeMessages);
+    }
+
+    std::vector<InventoryChangeMessages> luaMessages;
+    m_lua.Tick(luaMessages);
+    for (const InventoryChangeMessages &message : luaMessages)
+    {
+        if (HasInventoryChanges(message))
+        {
+            SendInventoryChangeMessages(message);
+        }
     }
 }
 
@@ -1170,6 +1224,12 @@ void ClientGC::StoreGetUserData(GCMessageRead &messageRead)
 
     std::string priceSheetText = ReadTextFile(priceSheetPath);
     std::string mergedText = PriceSheetWithMusicKits(priceSheetText, priceSheetRead);
+    GcEvent priceEvent;
+    priceEvent.type = GcEventType::StorePrice;
+    priceEvent.strings["price_sheet"] = mergedText;
+    GcEventBus::Get().Emit(priceEvent);
+    if (auto it = priceEvent.strings.find("price_sheet"); it != priceEvent.strings.end() && !it->second.empty())
+        mergedText = std::move(it->second);
     KeyValueRead priceSheet;
     priceSheet.MergeToFromBuffer("price_sheet", mergedText.data(), mergedText.size());
 
@@ -1646,6 +1706,27 @@ void ClientGC::ModifyItemAttribute(GCMessageRead &messageRead)
     uint64_t itemId = message.item_id();
     uint32_t attribute = message.attr_defidx();
     uint32_t value = message.attr_value();
+
+    // the JS bridge uses the same two attributes with its own marker values; it has to see the
+    // raw value before the float-bits conversion below
+    InventoryChangeMessages bridgeMessages;
+    if (m_bridge.HandleAttribute(itemId, attribute, value, m_inventory, bridgeMessages))
+    {
+        if (HasInventoryChanges(bridgeMessages))
+        {
+            SendInventoryChangeMessages(bridgeMessages);
+        }
+        else
+        {
+            InventoryChangeMessages reply;
+            if (m_bridge.Flush(m_inventory, reply))
+            {
+                SendInventoryChangeMessages(reply);
+            }
+        }
+        return;
+    }
+
     if (value >= 0x3f800000u && value < 0x4b800000u)
     {
         // a float's bits (1.0 and up): the window's numbers are small integers

@@ -4,7 +4,7 @@
         --data release\\cs2_gc --add-item --enable
 
 What it puts in <data>\\mods\\cs2gc_demo:
-  mod.txt, items_game.txt, localization.txt     from examples\\mods\\cs2gc_demo (paint kit 20001 "cs2gc_demo")
+  mod.json, items_game.txt, localization.txt     from examples\\mods\\cs2gc_demo (paint kit 20001 "cs2gc_demo")
   files\\weapons\\paints\\cs2gc\\cs2gc_demo.vcompmat_c   copy of AK-47 | Inheritance's material
   files\\panorama\\images\\econ\\default_generated\\weapon_ak47_cs2gc_demo_*_png.vtex_c   its icons
   files\\sounds\\music\\<kit>\\mainmenu.vsnd_c           the CS:GO 2012 menu theme over the CS2 default
@@ -72,7 +72,7 @@ def main():
     files = os.path.join(mod, "files")
     os.makedirs(files, exist_ok=True)
 
-    for name in ("mod.txt", "items_game.txt", "localization.txt"):
+    for name in ("mod.json", "items_game.txt", "localization.txt"):
         shutil.copyfile(os.path.join(ROOT, "examples", "mods", MOD, name), os.path.join(mod, name))
         print("wrote", os.path.join(mod, name))
 

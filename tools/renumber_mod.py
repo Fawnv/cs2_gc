@@ -96,12 +96,25 @@ def id_keys(text):
 
 def mod_info(path):
     info = {"enabled": "1", "priority": "0"}
-    if os.path.exists(path):
+    mod_json = os.path.join(os.path.dirname(path), "mod.json")
+    if os.path.exists(mod_json):
+        try:
+            data = json.load(open(mod_json, encoding="utf-8"))
+            if isinstance(data, dict):
+                info.update({key: data[key] for key in ("enabled", "priority") if key in data})
+        except Exception:
+            pass
+    elif os.path.exists(path):
         try:
             info.update(to_dict(parse_kv(open(path, encoding="utf-8", errors="replace").read())).get("mod", {}))
         except Exception:
             pass
-    return info.get("enabled", "1") != "0", int(str(info.get("priority", "0")).lstrip("+") or 0)
+    enabled = info.get("enabled", "1")
+    if isinstance(enabled, str):
+        enabled = enabled.strip().lower() not in ("0", "", "false")
+    else:
+        enabled = bool(enabled)
+    return enabled, int(str(info.get("priority", "0")).lstrip("+") or 0)
 
 
 def main():

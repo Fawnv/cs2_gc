@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CSForge mods</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <h1>CSForge mods</h1>
+    <p class="muted">Generated from <code>index.json</code>. Install a mod with <code>csforge install &lt;id&gt;</code>.</p>
+    <div id="content">Loading…</div>
+  </main>
+  <script>
+    const content = document.getElementById('content');
+    const node = (tag, className, text) => {
+      const element = document.createElement(tag);
+      if (className) element.className = className;
+      if (text !== undefined) element.textContent = text;
+      return element;
+    };
+    const versionList = entry => {
+      const versions = entry.versions && typeof entry.versions === 'object' ? entry.versions : {};
+      return Object.keys(versions).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    };
+    const renderMod = (id, entry) => {
+      content.replaceChildren();
+      const back = node('a', '', '← all mods');
+      back.href = '#';
+      content.append(back, node('h1', '', entry.name || id));
+      content.append(node('p', 'muted', [id, entry.author || 'unknown author'].join(' · ')));
+      if (entry.description) content.append(node('p', '', entry.description));
+      const table = node('table');
+      const head = node('tr');
+      for (const title of ['version', 'published', 'api', 'depends', 'conflicts', 'sha256', 'file']) {
+        head.append(node('th', '', title));
+      }
+      table.append(head);
+      for (const version of versionList(entry)) {
+        const info = entry.versions[version] || {};
+        const row = node('tr');
+        row.append(node('td', '', version));
+        row.append(node('td', '', info.published || ''));
+        row.append(node('td', '', String(info.api ?? '')));
+        row.append(node('td', '', (info.depends || []).join(', ') || '-'));
+        row.append(node('td', '', (info.conflicts || []).join(', ') || '-'));
+        row.append(node('td', '', info.sha256 || ''));
+        const fileCell = node('td');
+        if (info.url) {
+          const link = node('a', '', info.file || 'archive');
+          link.href = info.url;
+          fileCell.append(link);
+        } else {
+          fileCell.textContent = info.file || '';
+        }
+        row.append(fileCell);
+        table.append(row);
+      }
+      content.append(table);
+      const command = node('p', 'muted');
+      command.append(document.createTextNode('Install: '));
+      command.append(node('code', '', 'csforge install ' + id));
+      content.append(command);
+    };
+    const renderCatalog = (index) => {
+      content.replaceChildren();
+      const mods = index.mods && typeof index.mods === 'object' ? index.mods : {};
+      const ids = Object.keys(mods).sort();
+      if (!ids.length) {
+        content.append(node('p', '', 'The index has no mods yet. Publish one with csforge publish.'));
+        return;
+      }
+      for (const id of ids) {
+        const entry = mods[id] || {};
+        const card = node('div', 'mod');
+        const title = node('h2');
+        const link = node('a', '', entry.name || id);
+        link.href = '#mod/' + encodeURIComponent(id);
+        title.append(link);
+        card.append(title);
+        card.append(node('p', 'muted', [id, entry.author || 'unknown author', versionList(entry).length + ' version(s)'].join(' · ')));
+        if (entry.description) card.append(node('p', '', entry.description));
+        content.append(card);
+      }
+    };
+    const route = async () => {
+      const response = await fetch('index.json', { cache: 'no-store' });
+      if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+      const index = await response.json();
+      const hash = decodeURIComponent(location.hash || '');
+      if (hash.startsWith('#mod/')) {
+        const id = hash.slice(5);
+        const entry = index.mods && index.mods[id];
+        if (!entry) {
+          content.replaceChildren(node('p', '', `Mod "${id}" is not in the index.`));
+          return;
+        }
+        renderMod(id, entry);
+      } else {
+        renderCatalog(index);
+      }
+    };
+    window.addEventListener('hashchange', () => route().catch(showError));
+    const showError = error => {
+      content.replaceChildren(node('p', 'error', `Can't load index.json: ${error.message}`));
+    };
+    route().catch(showError);
+  </script>
+</body>
+</html>

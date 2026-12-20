@@ -45,6 +45,7 @@ public:
 
     // manual bookkeeping
     void MarkItemCreated(uint32_t lowId);
+    void MarkItemUpdated(uint32_t lowId);
     void MarkItemDestroyed(uint32_t lowId);
     void MarkDefaultEquipChanged(const DefaultEquip &defaultEquip);
 

@@ -1,0 +1,8 @@
+{
+  "json.schemas": [
+    {
+      "fileMatch": ["mod.json", "examples/mods/*/mod.json", "release/cs2_gc/mods/*/mod.json"],
+      "url": "./schemas/mod.schema.json"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "id": "cs2gc_demo",
+  "name": "cs2_gc demo",
+  "author": "cs2_gc",
+  "version": "1.0",
+  "description": "A test skin (paint kit 20001 on AK-47 Inheritance's material) and the CS:GO 2012 menu music. tools\\make_demo_mod.py fills files\\ from your game files.",
+  "api": 1,
+  "enabled": true,
+  "priority": 0
+}
