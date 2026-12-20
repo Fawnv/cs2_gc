@@ -4,7 +4,8 @@
 > cs2_gc always runs the game with `-insecure`: VAC is off and official servers won't let you in. It is not affiliated with or endorsed by Valve. Use it at your own risk, ideally on a secondary Steam account.
 
 > [!TIP]
-> Looking for a lightweight GC only? If you just want the offline inventory and basic features without CSForge modding tools, grab v. 1.1.0 from the Releases page.
+> **Just want a simple Game Coordinator?** Version 2.0.0 introduces the full CSForge modding platform. If you only need the offline GC without advanced modding tools, download **[cs2_gc v1.4.0](https://github.com/fawnv/cs2_gc/releases/tag/1.4.0)** — it's the final lightweight release before the 2.0 overhaul.
+
 
 In Valve games, the Game Coordinator (GC) is the backend service behind inventories, loadouts, cases, stickers and ranks. cs2_gc is a port of [csgo_gc](https://github.com/mikkokko/csgo_gc) to Counter-Strike 2. It redirects the game's GC traffic to an implementation that runs inside the game process, so everything works offline and locally. Your inventory lives in `cs2_gc\inventory.txt`.
 
