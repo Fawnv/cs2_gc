@@ -4,6 +4,7 @@
 #include "inventory.h"
 #include "inventory_messages.h"
 #include "mod_json.h"
+#include "native_mods.h"
 #include "platform.h"
 
 #include <atomic>
@@ -348,12 +349,17 @@ void GcBridge::ProcessRequest(std::string_view json, Inventory &inventory, Inven
     const std::string method = StringField(root, "method");
     const ModLoader::JsonValue *params = root.Find("params");
 
-    auto respond = [&](bool ok, ModLoader::JsonValue result, std::string_view reason) {
-        ModLoader::JsonValue message = MakeObject();
-        if (m_state)
+    const std::shared_ptr<State> responseState = m_state;
+    auto respond = [responseState, id](bool ok, ModLoader::JsonValue result, std::string_view reason) {
+        if (!responseState)
         {
-            std::lock_guard lock{ m_state->mutex };
-            AddMember(message, "seq", MakeNumber(static_cast<int64_t>(++m_state->seq)));
+            return;
+        }
+
+        ModLoader::JsonValue message = MakeObject();
+        {
+            std::lock_guard lock{ responseState->mutex };
+            AddMember(message, "seq", MakeNumber(static_cast<int64_t>(++responseState->seq)));
         }
         AddMember(message, "kind", MakeString("response"));
         AddMember(message, "id", MakeNumber(id));
@@ -369,7 +375,12 @@ void GcBridge::ProcessRequest(std::string_view json, Inventory &inventory, Inven
         {
             AddMember(message, "error", MakeString(std::string{ reason }));
         }
-        QueueMessage(Compact(message));
+
+        std::lock_guard lock{ responseState->mutex };
+        if (responseState->outbox.size() < MaxQueued)
+        {
+            responseState->outbox.push_back(Compact(message));
+        }
     };
 
     if (method == "ping")
@@ -431,10 +442,42 @@ void GcBridge::ProcessRequest(std::string_view json, Inventory &inventory, Inven
         return;
     }
 
+    const std::string paramsJson = arguments ? Compact(*arguments) : "{}";
+    const int nativeRoute = NativeMods::EnqueueBridge(static_cast<uint64_t>(id), name, paramsJson,
+        [respond](uint64_t, bool handled, bool ok, std::string_view resultJson, std::string_view error) mutable {
+            if (!handled)
+            {
+                respond(false, {}, error.empty() ? std::string_view{ "native mod declined the request" } : error);
+                return;
+            }
+            ModLoader::JsonValue result = MakeObject();
+            ModLoader::JsonValue nativeResult;
+            std::string parseError;
+            if (ok && !ModLoader::ParseJson(resultJson, nativeResult, parseError))
+            {
+                respond(false, {}, "native mod returned invalid JSON");
+                return;
+            }
+            if (ok)
+            {
+                AddMember(result, "native", std::move(nativeResult));
+            }
+            respond(ok, std::move(result), error);
+        });
+    if (nativeRoute > 0)
+    {
+        return;
+    }
+    if (nativeRoute < 0)
+    {
+        respond(false, {}, "native bridge request is invalid, too large, or the queue is full");
+        return;
+    }
+
     GcEvent event;
     event.type = GcEventType::Bridge;
     event.strings["method"] = name;
-    event.strings["params"] = arguments ? Compact(*arguments) : "{}";
+    event.strings["params"] = paramsJson;
     event.strings["result"] = "";
     event.numbers["id"] = id;
     const bool ok = GcEventBus::Get().Emit(event);

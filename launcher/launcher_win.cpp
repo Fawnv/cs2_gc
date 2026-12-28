@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../cs2_gc/install_gc.h"
+#include "../cs2_gc/native_mods.h"
 
 #define DLL_EXPORT extern "C" __declspec(dllexport)
 
@@ -393,6 +394,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     std::string baseDir = ToUtf8(binDir);
 
     static_cast<Source2Main_t>(source2Main)(hInstance, hPrevInstance, lpCmdLine, nShowCmd, baseDir.c_str(), "csgo");
+    NativeMods::Shutdown();
 
     // cs2.exe ignores the result too
     return 0;

@@ -4,6 +4,7 @@
 #include "steam_hook.h"
 #include "appid.h"
 #include "config.h"
+#include "native_mods.h"
 #include "platform.h"
 #include "steam_callbacks.h"
 #include <funchook.h>
@@ -306,6 +307,7 @@ static void Hk_SteamAPI_RunCallbacks()
         runningCallbacks = true;
         s_callbackMgrClient.RunCallbacks();
         Og_SteamAPI_RunCallbacks();
+        NativeMods::Tick();
         runningCallbacks = false;
     }
 }
@@ -320,6 +322,7 @@ static void Hk_SteamGameServer_RunCallbacks()
         runningCallbacks = true;
         s_callbackMgrServer.RunCallbacks();
         Og_SteamGameServer_RunCallbacks();
+        NativeMods::Tick();
         runningCallbacks = false;
     }
 }
