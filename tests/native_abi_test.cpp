@@ -150,20 +150,37 @@ fs::path PrepareDataDir(const fs::path &requested, fs::path &fixtureDll, const f
     const fs::path &legacySource, bool copySecondFixture)
 {
     std::error_code ec;
-    fs::path dataDir = fs::absolute(requested, ec);
+    if (requested.empty())
+    {
+        printf("FAIL: a new data directory is required\n");
+        ++g_failures;
+        return {};
+    }
+    const fs::path dataDir = fs::absolute(requested, ec);
     if (ec)
     {
-        dataDir = requested;
+        printf("FAIL: cannot resolve data directory: %s\n", ec.message().c_str());
+        ++g_failures;
+        return {};
     }
-    fs::remove_all(dataDir, ec);
-    fs::create_directories(dataDir / "native_mods", ec);
-    fs::create_directories(dataDir / "fake_game", ec);
-    fs::create_directories(dataDir / "fake_bin", ec);
-    if (ec)
+
+    // Only use a directory created by this invocation. Never delete or reuse
+    // a caller-supplied existing directory. Leave test artifacts for inspection.
+    if (!fs::create_directory(dataDir, ec))
+    {
+        printf("FAIL: data directory must be new with an existing parent: %s (%s)\n",
+            dataDir.string().c_str(), ec ? ec.message().c_str() : "already exists");
+        ++g_failures;
+        return {};
+    }
+
+    if (!fs::create_directory(dataDir / "native_mods", ec)
+        || !fs::create_directory(dataDir / "fake_game", ec)
+        || !fs::create_directory(dataDir / "fake_bin", ec))
     {
         printf("FAIL: cannot prepare %s: %s\n", dataDir.string().c_str(), ec.message().c_str());
         ++g_failures;
-        return dataDir;
+        return {};
     }
 
     if (!fixtureSource.empty())
@@ -205,6 +222,10 @@ int RunScenario(const std::string &scenario, const fs::path &dataRequest, const 
     fs::path fixtureDll;
     const fs::path dataDir = PrepareDataDir(dataRequest, fixtureDll,
         scenario == "legacy" ? fs::path{} : fixtureSource, legacySource, scenario == "enabled");
+    if (dataDir.empty())
+    {
+        return 1;
+    }
     const fs::path gameDir = dataDir / "fake_game";
     const fs::path binDir = dataDir / "fake_bin";
     const unsigned long mainThreadId = static_cast<unsigned long>(GetCurrentThreadId());
@@ -530,7 +551,7 @@ int wmain(int argc, wchar_t **argv)
     if (argc < 4)
     {
         printf("usage: cs2_gc_native_abi_test <enabled|disabled|bad-abi|init-fail|legacy> "
-            "<data dir> <fixture.dll> [legacy.dll]\n");
+            "<new data dir> <fixture.dll> [legacy.dll]\n");
         return 2;
     }
     if (csforge_native_abi_c_check() <= 0)
