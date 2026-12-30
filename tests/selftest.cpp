@@ -2491,6 +2491,11 @@ int main(int argc, char **argv)
                 && jsonText.find("\"depends\"") != std::string::npos && !std::filesystem::exists(modsRoot / "jsonmod" / "mod.json.tmp"),
             "Mods tab: SetModState writes enabled/priority into mod.json and keeps the other fields (%s)",
             saved ? "saved" : error.c_str());
+        saved = ModLoader::SetModEnabled("jsonmod", true, error);
+        mods = ModLoader::ListMods();
+        jsonMod = find(mods, "jsonmod");
+        CHECK(saved && jsonMod && jsonMod->enabled && jsonMod->priority == 7,
+            "Launcher: enabling a mod preserves its priority");
 
         write("mods\\badstate\\mod.json", "{ not json");
         std::string badStateError;

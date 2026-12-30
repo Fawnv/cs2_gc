@@ -1,16 +1,33 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace NativeMods
 {
 using BridgeResponseSink = std::function<void(uint64_t requestId, bool handled, bool ok,
     std::string_view resultJson, std::string_view error)>;
 
-// Loads top-level DLLs from <data>/native_mods when config "native_mods" is enabled.
+#ifdef _WIN32
+enum class Trust { Trusted, Untrusted, Unknown };
+
+struct NativeModInfo
+{
+    std::wstring filename;
+    Trust trust;
+    bool enabled;
+};
+
+// Fetches the online trust list and checks the DLLs in the given data directory.
+std::vector<NativeModInfo> List(const std::filesystem::path &dataDir);
+bool SetEnabled(std::wstring_view filename, bool enabled);
+#endif
+
+// Loads trusted top-level DLLs from <data>/native_mods. Other DLLs require opt-in.
 // DLLs that export CsForgeNativeMod_GetApiV1 receive the versioned ABI v1 lifecycle below;
 // DLLs without it keep the old load-only behavior. Called once during startup.
 void Install();

@@ -119,9 +119,9 @@ static int count()
 {
     switch (page)
     {
-    case Page::Home: return 7;
+    case Page::Home: return 8;
     case Page::Tools: return 7;
-    case Page::Settings: return 9; // the language row sits between the launch options and the folders
+    case Page::Settings: return 10;
     case Page::Bots: return 5;
     }
     return 0;
@@ -129,9 +129,9 @@ static int count()
 
 static float row(int index)
 {
-    if (page == Page::Home) return 132.f + 46 * index + (index >= 2 ? 26 : 0) + (index >= 5 ? 26 : 0);
+    if (page == Page::Home) return 115.f + 44 * index + (index >= 3 ? 22 : 0) + (index >= 6 ? 22 : 0);
     if (page == Page::Bots) return 181.f + 48 * index + (index == 4 ? 34 : 0);
-    if (page == Page::Settings) return 110.f + 37 * index + (index >= 2 ? 10 : 0) + (index >= 5 ? 10 : 0);
+    if (page == Page::Settings) return 110.f + 37 * index + (index >= 2 ? 10 : 0) + (index >= 6 ? 10 : 0);
     return 133.f + 47 * index + (index == 6 ? 28 : 0);
 }
 
@@ -153,6 +153,7 @@ static Args labels()
     {
     case Page::Home:
         return {W(L"Запустить GC с модами", L"Play with mods"), W(L"Запустить GC без модов", L"Play without mods"),
+                W(L"Моды", L"Mods"),
                 W(L"Открыть Skin Editor", L"Open Skin Editor"), W(L"Открыть Weapon Editor", L"Open Weapon Editor"),
                 W(L"Другие инструменты", L"Other tools"), W(L"Настройки", L"Settings"), W(L"Выход", L"Quit")};
     case Page::Tools:
@@ -164,8 +165,10 @@ static Args labels()
         return {W(L"Выбрать папку CS2", L"Choose the CS2 folder"), W(L"Найти CS2 в Steam", L"Find CS2 in Steam"),
                 app.console ? W(L"Консоль: вкл.", L"Console: on") : W(L"Консоль: выкл.", L"Console: off"),
                 app.novid ? W(L"Пропускать заставку: да", L"Skip the intro: yes") : W(L"Пропускать заставку: нет", L"Skip the intro: no"),
-                app.nativeMods ? W(L"Нативные моды (.dll): вкл.", L"Native mods (.dll): on")
-                               : W(L"Нативные моды (.dll): выкл.", L"Native mods (.dll): off"),
+                app.nativeMods ? W(L"Нативные моды: вкл.", L"Native mods: on")
+                               : W(L"Нативные моды: выкл.", L"Native mods: off"),
+                app.allowUntrustedNativeMods ? W(L"Недоверенные нативные моды: вкл.", L"Untrusted native mods: on")
+                               : W(L"Недоверенные нативные моды: выкл.", L"Untrusted native mods: off"),
                 Text(W(L"Язык: ", L"Language: ")) + LanguageName(lang),
                 W(L"Открыть config.txt", L"Open config.txt"), W(L"Открыть папку данных", L"Open the data folder"),
                 W(L"Назад", L"Back")};
@@ -319,15 +322,21 @@ static void settings(int i)
     else if (i == 3 && save(L"NoVid", app.novid ? L"0" : L"1")) app.novid = !app.novid;
     else if (i == 4)
     {
-        if (!app.nativeMods && MessageBoxW(app.window,
-                W(L"Нативные моды — это DLL-файлы, которые выполняют произвольный код внутри CS2. Они могут содержать вирусы и причинить вред компьютеру. Включайте эту функцию только для DLL из источников, которым доверяете. Включить нативные моды?",
-                  L"Native mods are DLL files that run arbitrary code inside CS2. They may contain viruses and harm your computer. Only enable this for DLLs from sources you trust. Enable native mods?"),
-                L"CS2_GC", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
         if (!setNativeMods(!app.nativeMods))
             return error(W(L"Не удалось сохранить native_mods в config.txt. Закройте игру и проверьте доступ к файлу.",
                            L"Couldn't save native_mods to config.txt. Close the game and check file access."));
     }
     else if (i == 5)
+    {
+        if (!app.allowUntrustedNativeMods && MessageBoxW(app.window,
+                W(L"Нативные моды — это DLL-файлы, которые выполняют произвольный код внутри CS2. Они могут содержать вирусы и причинить вред компьютеру. Включайте эту функцию только для DLL из источников, которым доверяете. Разрешить запуск недоверенных DLL?",
+                  L"Native mods are DLL files that run arbitrary code inside CS2. They may contain viruses and harm your computer. Only enable this for DLLs from sources you trust. Allow untrusted DLLs?"),
+                L"CS2_GC", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+        if (!setAllowUntrustedNativeMods(!app.allowUntrustedNativeMods))
+            return error(W(L"Не удалось сохранить allow_untrusted_native_mods в config.txt. Закройте игру и проверьте доступ к файлу.",
+                           L"Couldn't save allow_untrusted_native_mods to config.txt. Close the game and check file access."));
+    }
+    else if (i == 6)
     {
         Lang next = lang == Lang::Ru ? Lang::En : Lang::Ru;
         if (!save(L"Language", next == Lang::Ru ? L"ru" : L"en")) return;
@@ -336,8 +345,8 @@ static void settings(int i)
         SetWindowTextW(app.window, title().c_str());
         InvalidateRect(app.window, nullptr, FALSE);
     }
-    else if (i == 6) open(app.data + L"\\config.txt");
-    else if (i == 7) open(app.data);
+    else if (i == 7) open(app.data + L"\\config.txt");
+    else if (i == 8) open(app.data);
     InvalidateRect(app.window, nullptr, FALSE);
 }
 
@@ -357,9 +366,10 @@ static void activate(int i)
     if (page == Page::Home)
     {
         if (i < 2) app.game.launch(i == 0);
-        else if (i == 2) openEditor(app.skin);
-        else if (i == 3) openEditor(app.weapon);
-        else show(i == 4 ? Page::Tools : Page::Settings);
+        else if (i == 2) showMods();
+        else if (i == 3) openEditor(app.skin);
+        else if (i == 4) openEditor(app.weapon);
+        else show(i == 5 ? Page::Tools : Page::Settings);
     }
     else if (page == Page::Settings) settings(i);
     else if (page == Page::Tools)
@@ -493,7 +503,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     app.dir.resize(app.dir.find_last_of(L'\\'));
     app.ini = app.dir + L"\\launcher.ini";
     app.data = app.dir + L"\\cs2_gc";
-    loadNativeMods();
+    loadNativeModSettings();
     GetPrivateProfileStringW(L"Launcher", L"CS2", L"", path, DWORD(std::size(path)), app.ini.c_str());
     app.root = *path ? Text(path) : findGame();
     app.console = GetPrivateProfileIntW(L"Launcher", L"Console", 0, app.ini.c_str()) != 0;

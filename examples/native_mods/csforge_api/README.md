@@ -19,8 +19,9 @@ Windows native library for shared CSForge mod features. Install one copy of
 examples\native_mods\csforge_api\build.cmd
 ```
 
-The build writes to `release\cs2_gc\native_mods\csforge_api.dll`. Enable
-`"native_mods" "1"` in `config.txt`. When upgrading, replace `cursor_unlock.dll`
+The build writes to `release\cs2_gc\native_mods\csforge_api.dll`. Run the root
+`build.cmd` afterward to publish this DLL's SHA-256 to `Fawnv/trusted_dlls`. Publishing requires write access.
+When upgrading, replace `cursor_unlock.dll`
 with `csforge_api.dll` so one provider handles the UI methods.
 
 Panorama's `UiToolkitAPI.AddDenyInputFlagsToGame(..., 'CaptureMouse')` directs

@@ -19,10 +19,25 @@
 #include <vector>
 
 #ifdef _WIN32
+#include "native_mod_trust_win.h"
+#include <mbedtls/sha256.h>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+namespace
+{
+std::optional<std::string> trustManifestResponse;
+unsigned trustManifestRequests{};
+}
+
+// Replace the production transport in this test executable. The loader still parses and checks the response.
+std::optional<std::string> NativeMods::DownloadTrustManifest()
+{
+    ++trustManifestRequests;
+    return trustManifestResponse;
+}
 #endif
 
 extern "C" int csforge_native_abi_c_check(void);
@@ -230,8 +245,44 @@ int RunScenario(const std::string &scenario, const fs::path &dataRequest, const 
     const fs::path binDir = dataDir / "fake_bin";
     const unsigned long mainThreadId = static_cast<unsigned long>(GetCurrentThreadId());
 
-    const bool enabled = scenario != "disabled";
-    if (!WriteFile(dataDir / "config.txt", enabled ? "\"native_mods\"\t\"1\"\n" : "\"native_mods\"\t\"0\"\n"))
+    const char *configText = "\"allow_untrusted_native_mods\"\t\"1\"\n";
+    if (scenario == "disabled")
+    {
+        configText = "\"native_mods\"\t\"1\"\n";
+    }
+    else if (scenario == "trusted")
+    {
+        configText = "\"allow_untrusted_native_mods\"\t\"0\"\n";
+    }
+    else if (scenario == "all-off")
+    {
+        configText = "\"native_mods\"\t\"0\"\n\"allow_untrusted_native_mods\"\t\"1\"\n";
+    }
+    else if (scenario == "invalid-manifest")
+    {
+        configText = "\"allow_untrusted_native_mods\"\t\"0\"\n";
+    }
+    if (scenario == "trusted" || scenario == "trusted-off" || scenario == "invalid-manifest")
+    {
+        const auto dll = ReadFile(fixtureDll);
+        unsigned char digest[32];
+        if (dll.empty() || mbedtls_sha256(reinterpret_cast<const unsigned char *>(dll.data()), dll.size(), digest, 0) != 0)
+        {
+            printf("FAIL: cannot hash fixture DLL\n");
+            return 1;
+        }
+        std::string hex;
+        for (auto byte : digest)
+        {
+            constexpr char Hex[] = "0123456789ABCDEF";
+            hex += Hex[byte >> 4];
+            hex += Hex[byte & 15];
+        }
+        trustManifestResponse = "{\"sha256\":[\"" + hex + "\"";
+        if (scenario == "invalid-manifest") *trustManifestResponse += ",\"not-a-digest\"";
+        *trustManifestResponse += "]}";
+    }
+    if (!WriteFile(dataDir / "config.txt", configText))
     {
         printf("FAIL: cannot write config.txt\n");
         return 1;
@@ -248,20 +299,70 @@ int RunScenario(const std::string &scenario, const fs::path &dataRequest, const 
     Platform::SetPaths(binDir.c_str(), gameDir.c_str(), dataDir.c_str());
     Platform::Initialize();
     LoadConfig();
+    if (scenario == "trusted-off")
+    {
+        const auto info = [&]() {
+            const auto mods = NativeMods::List(dataDir);
+            return std::ranges::any_of(mods, [](const auto &mod) {
+                return mod.filename == L"abi_fixture.dll" && mod.trust == NativeMods::Trust::Trusted && mod.enabled;
+            });
+        };
+        CHECK(info(), "trusted-off: launcher lists the trusted DLL as enabled");
+        CHECK(NativeMods::SetEnabled(L"abi_fixture.dll", false) && !info(),
+            "trusted-off: unchecking the DLL persists");
+        CHECK(NativeMods::SetEnabled(L"abi_fixture.dll", true) && info(),
+            "trusted-off: checking the DLL again persists");
+        CHECK(NativeMods::SetEnabled(L"abi_fixture.dll", false),
+            "trusted-off: DLL is switched back off for startup");
+    }
+    if (scenario == "disabled" || scenario == "invalid-manifest")
+    {
+        const auto mods = NativeMods::List(dataDir);
+        CHECK(!mods.empty() && std::ranges::all_of(mods, [](const auto &mod) {
+            return mod.trust == NativeMods::Trust::Unknown;
+        }), "unavailable or invalid manifest leaves all DLLs without a trust status");
+    }
     NativeMods::Install();
 
     const fs::path eventsPath = dataDir / "abi_events.txt";
     auto readEvents = [&]() { return Lines(ReadFile(eventsPath)); };
     auto readLog = [&]() { return ReadFile(dataDir / "gc_log.txt"); };
 
-    if (scenario == "disabled")
+    if (scenario == "trusted-off")
+    {
+        CHECK(!fs::exists(eventsPath), "trusted-off: trusted DLL did not load");
+        CHECK(readLog().find("Native mod skipped (disabled):") != std::string::npos,
+            "trusted-off: disabled DLL skip was logged");
+        return g_failures == 0 ? 0 : 1;
+    }
+
+    if (scenario == "trusted")
+    {
+        const std::string log = readLog();
+        CHECK(NativeMods::IsLoaded("cs2gc_abi_test"), "trusted: fixture loaded from a matching hash");
+        CHECK(!fs::exists(dataDir / "native_mods" / "legacy_loaded.txt"),
+            "trusted: unknown DLL in the same directory did not run");
+        CHECK(log.find("Native mod skipped (untrusted SHA-256):") != std::string::npos,
+            "trusted: the unknown DLL skip was logged");
+        NativeMods::Shutdown();
+        return g_failures == 0 ? 0 : 1;
+    }
+
+    if (scenario == "disabled" || scenario == "invalid-manifest" || scenario == "all-off")
     {
         CHECK(!fs::exists(eventsPath), "disabled: ABI fixture must not run init");
         CHECK(!fs::exists(dataDir / "native_mods" / "legacy_loaded.txt"),
             "disabled: legacy DLL must not be loaded");
         const std::string log = readLog();
-        CHECK(log.find("Native mod skipped (native_mods is disabled):") != std::string::npos,
-            "disabled: skipped DLLs are logged");
+        if (scenario == "all-off")
+        {
+            CHECK(trustManifestRequests == 0, "all-off: startup skips native mods and their trust request");
+        }
+        else
+        {
+            CHECK(log.find("Native mod skipped (could not verify SHA-256):") != std::string::npos,
+                "DLLs are skipped when verification fails and untrusted mods are disabled");
+        }
         CHECK(log.find("Loaded native mod") == std::string::npos, "disabled: nothing was loaded");
         return g_failures == 0 ? 0 : 1;
     }
@@ -550,7 +651,7 @@ int wmain(int argc, wchar_t **argv)
 {
     if (argc < 4)
     {
-        printf("usage: cs2_gc_native_abi_test <enabled|disabled|bad-abi|init-fail|legacy> "
+        printf("usage: cs2_gc_native_abi_test <enabled|disabled|bad-abi|init-fail|legacy|trusted|trusted-off|invalid-manifest|all-off> "
             "<new data dir> <fixture.dll> [legacy.dll]\n");
         return 2;
     }

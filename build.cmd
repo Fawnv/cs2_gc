@@ -22,6 +22,7 @@ if defined VCPKG_INSTALLED_DIR set "VCPKG_DIR=%VCPKG_INSTALLED_DIR%"
 
 set "BUILD_TYPE=%~1"
 if "%BUILD_TYPE%"=="" set "BUILD_TYPE=Release"
+if not defined CS2_GC_PUBLISH_TRUST set "CS2_GC_PUBLISH_TRUST=0"
 
 cmake -S "%~dp0." -B "%~dp0build" -G Ninja ^
     -DCMAKE_BUILD_TYPE=%BUILD_TYPE% ^
@@ -31,6 +32,15 @@ cmake -S "%~dp0." -B "%~dp0build" -G Ninja ^
     -DOUTDIR="%~dp0release" || exit /b 1
 
 cmake --build "%~dp0build" --config %BUILD_TYPE% || exit /b 1
+
+cmake "-DMOD_DIR=%~dp0release\cs2_gc\native_mods" ^
+    "-DTRUST_JSON=%~dp0build\trusted_dlls.json" ^
+    -P "%~dp0cmake\snapshot_native_mods.cmake" || exit /b 1
+
+if "%CS2_GC_PUBLISH_TRUST%"=="1" (
+    cmake "-DTRUST_JSON=%~dp0build\trusted_dlls.json" ^
+        -P "%~dp0cmake\publish_trusted_dlls.cmake" || exit /b 1
+)
 
 echo.
 echo Done. Output is in "%~dp0release"

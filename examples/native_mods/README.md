@@ -1,6 +1,6 @@
 # Native mods
 
-`hello_native_mod.c` is a minimal Windows x64 DLL for testing `native_mods`.
+`hello_native_mod.c` is a minimal Windows x64 DLL for testing native mod loading.
 `csforge_api/` provides shared bridge methods for CSForge mods, including
 Win32 cursor visibility (also exposed to Lua as `csforge.ui.*`) and Panorama
 diagnostic logging. `physgun/` is a
@@ -49,7 +49,9 @@ examples\native_mods\build.cmd
 Build csforge_api and physgun the same way (`csforge_api\build.cmd`,
 `physgun\build.cmd`); both land in `release\cs2_gc\native_mods\`.
 
-Then enable `"native_mods" "1"` in `config.txt` and start the game.
+Run the root `build.cmd` with write access to `Fawnv/trusted_dlls` to publish the DLL's SHA-256.
 `hello_native_mod` writes `hello_native_mod_loaded.txt` next to itself.
 
-With `"native_mods" "0"` no DLL is loaded; `gc_log.txt` does not receive `Loaded native mod` lines.
+The loader uses the GitHub list to verify DLLs at startup. Set `"native_mods" "0"` in `config.txt` to
+disable all DLL mods. With native mods enabled, `"allow_untrusted_native_mods" "1"` also permits DLLs
+with an unknown or mismatched SHA-256.

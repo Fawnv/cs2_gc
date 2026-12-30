@@ -162,7 +162,7 @@ add_library(cs2_gc STATIC
 target_sources(cs2_gc PRIVATE native_mods.cpp)
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
-    target_sources(cs2_gc PRIVATE platform_windows.cpp)
+    target_sources(cs2_gc PRIVATE platform_windows.cpp native_mod_trust_win.cpp)
 else()
     target_sources(cs2_gc PRIVATE platform_unix.cpp)
 endif()

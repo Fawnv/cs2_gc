@@ -12,6 +12,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 #include <set>
 #include <tuple>
 
@@ -57,7 +58,7 @@ std::string CsforgeApiProblem(const Dependency &dep)
 #ifdef _WIN32
     if (!GetConfig().m_nativeMods)
     {
-        return "requires csforge_api.dll; install it in cs2_gc/native_mods and enable \"native_mods\" \"1\" in config.txt";
+        return "requires csforge_api.dll; enable \"native_mods\" \"1\" in config.txt";
     }
     std::error_code ec;
     if (!std::filesystem::is_regular_file(Utf8Path(Platform::DataPath("native_mods/csforge_api.dll")), ec))
@@ -2102,8 +2103,8 @@ static bool SetKeyValueText(std::string &text, std::string_view key, std::string
     return true;
 }
 
-// writes enabled and priority into a mod.json, keeping every other field as it is
-static bool SetJsonState(const std::string &path, bool enabled, int priority, std::string &error)
+// Writes the requested settings into mod.json, preserving other fields.
+static bool SetJsonState(const std::string &path, bool enabled, std::optional<int> priority, std::string &error)
 {
     std::string text;
     if (!ReadWholeFile(path, text))
@@ -2137,10 +2138,13 @@ static bool SetJsonState(const std::string &path, bool enabled, int priority, st
     enabledValue.boolean = enabled;
     set("enabled", std::move(enabledValue));
 
-    JsonValue priorityValue;
-    priorityValue.type = JsonValue::Type::Number;
-    priorityValue.text = std::to_string(priority);
-    set("priority", std::move(priorityValue));
+    if (priority)
+    {
+        JsonValue priorityValue;
+        priorityValue.type = JsonValue::Type::Number;
+        priorityValue.text = std::to_string(*priority);
+        set("priority", std::move(priorityValue));
+    }
 
     std::string out = WriteJson(root);
     std::string temp = path + ".tmp";
@@ -2161,7 +2165,7 @@ static bool SetJsonState(const std::string &path, bool enabled, int priority, st
     return true;
 }
 
-bool SetModState(std::string_view folder, bool enabled, int priority, std::string &error)
+static bool WriteModState(std::string_view folder, bool enabled, std::optional<int> priority, std::string &error)
 {
     // only folders ListMods knows: the name comes from the editor's websocket
     std::vector<ModInfo> mods = ListMods();
@@ -2189,7 +2193,8 @@ bool SetModState(std::string_view folder, bool enabled, int priority, std::strin
             text = "\"mod\"\n{\n\t\"name\"\t\"" + mod->folder + "\"\n}\n";
         }
 
-        if (!SetKeyValueText(text, "enabled", enabled ? "1" : "0") || !SetKeyValueText(text, "priority", std::to_string(priority)))
+        if (!SetKeyValueText(text, "enabled", enabled ? "1" : "0")
+            || (priority && !SetKeyValueText(text, "priority", std::to_string(*priority))))
         {
             error = "mod.txt has no \"mod\" { } block";
             return false;
@@ -2211,9 +2216,19 @@ bool SetModState(std::string_view folder, bool enabled, int priority, std::strin
         }
     }
 
-    Platform::Print("CSForge: {} set to {} priority {} (from the inventory editor, next game start)\n", mod->folder,
-        enabled ? "enabled" : "disabled", priority);
+    Platform::Print("CSForge: {} set to {} priority {} (next game start)\n", mod->folder,
+        enabled ? "enabled" : "disabled", priority.value_or(mod->priority));
     return true;
+}
+
+bool SetModState(std::string_view folder, bool enabled, int priority, std::string &error)
+{
+    return WriteModState(folder, enabled, priority, error);
+}
+
+bool SetModEnabled(std::string_view folder, bool enabled, std::string &error)
+{
+    return WriteModState(folder, enabled, std::nullopt, error);
 }
 
 } // namespace ModLoader

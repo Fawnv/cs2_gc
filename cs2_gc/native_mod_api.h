@@ -3,8 +3,9 @@
 
 // CSForge native mod ABI v1.
 //
-// A native mod is a Windows x64 DLL in <data>/native_mods. The host loads one when
-// config "native_mods" is enabled, looks up CsForgeNativeMod_GetApiV1, and, if present,
+// A native mod is a Windows x64 DLL in <data>/native_mods. When "native_mods" is enabled,
+// the host loads DLLs trusted by the GitHub list or permitted by "allow_untrusted_native_mods".
+// It looks up CsForgeNativeMod_GetApiV1 and, if present,
 // validates the returned table before calling init and registering the mod. DLLs without
 // the symbol keep the old behavior: they are loaded and left alone, with no lifecycle calls.
 //

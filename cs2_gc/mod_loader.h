@@ -1,5 +1,13 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
 // CSForge, the cs2_gc mod loader (config "mods" "1"). Mods live in <data>\mods\<folder>\:
 //
 //   mod.json (or mod.txt)     manifest, see "mod.json" below; mod.txt is the old KeyValues one, still read
@@ -107,6 +115,7 @@ bool LoadedThisRun();
 // manifest; the rest of the file stays as it is); takes effect at the next game start, when the vpk
 // gets built again
 bool SetModState(std::string_view folder, bool enabled, int priority, std::string &error);
+bool SetModEnabled(std::string_view folder, bool enabled, std::string &error);
 
 // installing a mod from the editor's Mods tab, which unpacks an archive and sends it file by file:
 // the files go to <data>\mods\_install\<folder> and take the mod's place when all of it has come

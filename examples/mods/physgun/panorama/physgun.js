@@ -104,7 +104,7 @@ var CsgPhysgun = (function () {
                         lastError = reason;
                         $.Msg(TAG + 'status failed: ' + reason + '\n');
                     }
-                    SetText('Physgun: native mod did not respond (native_mods?)');
+                    SetText('Physgun: DLL did not respond. Check gc_log.txt');
                     return;
                 }
                 lastError = '';

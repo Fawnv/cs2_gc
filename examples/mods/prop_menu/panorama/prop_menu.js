@@ -157,7 +157,7 @@ var CsgPropMenu = (function () {
     // Fallback when UiToolkitAPI is not exposed in this HUD script: ask the native
     // csforge_api mod (bridge method ui.set_cursor_visible, see
     // examples/native_mods/csforge_api) to show/hide the Win32 cursor. That path
-    // needs "native_mods" "1" and the DLL loaded; it is best-effort only.
+    // requires the DLL to load; it is best-effort only.
     function SetCursorVisibleViaBridge(visible) {
         try {
             if (typeof CsforgeBridge === 'undefined') {

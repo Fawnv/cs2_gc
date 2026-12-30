@@ -22,7 +22,8 @@ target_compile_definitions(cs2_gc_selftest PRIVATE CS2GC_SOURCE_DIR="${CMAKE_SOU
 add_executable(cs2_gc_native_abi_test native_abi_test.cpp native_abi_c_check.c)
 target_include_directories(cs2_gc_native_abi_test PRIVATE "${CMAKE_SOURCE_DIR}/cs2_gc")
 if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
-    target_link_libraries(cs2_gc_native_abi_test PRIVATE cs2_gc protobuf::libprotobuf-lite steam_api)
+    find_package(MbedTLS CONFIG REQUIRED)
+    target_link_libraries(cs2_gc_native_abi_test PRIVATE cs2_gc MbedTLS::mbedcrypto protobuf::libprotobuf-lite steam_api)
     target_compile_definitions(cs2_gc_native_abi_test PRIVATE _CRT_SECURE_NO_WARNINGS)
 
     add_library(cs2_gc_native_abi_fixture SHARED native_mod_abi_fixture.cpp)

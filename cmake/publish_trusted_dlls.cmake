@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.20)
+
+if (NOT DEFINED TRUST_JSON OR NOT EXISTS "${TRUST_JSON}")
+    message(FATAL_ERROR "TRUST_JSON must point to the generated trusted DLL manifest")
+endif()
+
+find_package(Git REQUIRED)
+file(REAL_PATH "${TRUST_JSON}" manifest)
+get_filename_component(build_dir "${manifest}" DIRECTORY)
+string(RANDOM LENGTH 24 ALPHABET 0123456789abcdef checkout_id)
+set(checkout "${build_dir}/trusted-dlls-${checkout_id}")
+
+function(remove_checkout)
+    if (NOT EXISTS "${checkout}")
+        return()
+    endif()
+    file(REAL_PATH "${checkout}" resolved_checkout)
+    if (resolved_checkout STREQUAL checkout)
+        file(REMOVE_RECURSE "${resolved_checkout}")
+    endif()
+endfunction()
+
+function(publish_git output)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" ${ARGN}
+        RESULT_VARIABLE status OUTPUT_VARIABLE git_output)
+    if (NOT status STREQUAL "0")
+        remove_checkout()
+        message(FATAL_ERROR "Git failed while publishing trusted DLL hashes (${status})")
+    endif()
+    set(${output} "${git_output}" PARENT_SCOPE)
+endfunction()
+
+# Use main for an empty repository and the remote's default branch otherwise.
+publish_git(unused -c init.defaultBranch=main clone --quiet --depth 1 --
+    https://github.com/Fawnv/trusted_dlls.git "${checkout}")
+configure_file("${manifest}" "${checkout}/trusted_dlls.json" COPYONLY)
+publish_git(changes -C "${checkout}" status --porcelain -- trusted_dlls.json)
+if (changes)
+    publish_git(unused -C "${checkout}" add -- trusted_dlls.json)
+    publish_git(unused -C "${checkout}" commit -m "Update trusted DLL hashes" -- trusted_dlls.json)
+    publish_git(unused -C "${checkout}" push origin HEAD)
+else()
+    message(STATUS "Trusted DLL hashes are already up to date")
+endif()
+remove_checkout()

@@ -931,7 +931,7 @@ int QueueCursorVisible(lua_State *L, bool visible)
     }
     else if (route == 0)
     {
-        lua_pushliteral(L, "no native mod handles ui.set_cursor_visible (load csforge_api.dll with \"native_mods\" \"1\")");
+        lua_pushliteral(L, "no native mod handles ui.set_cursor_visible (check csforge_api.dll in gc_log.txt)");
     }
     else
     {

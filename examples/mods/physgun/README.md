@@ -28,10 +28,10 @@ Build the DLL:
 examples\native_mods\physgun\build.cmd
 ```
 
-Enable in the game config:
+Enable CSForge mods in the game config. If you rebuilt the Physgun DLL locally, enable
+**Untrusted native mods** in the launcher to load it before its SHA-256 is listed on GitHub.
 
 ```ini
-"native_mods" "1"
 "mods" "1"
 ```
 

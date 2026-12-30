@@ -2,9 +2,9 @@
 #include <winsock2.h>
 #include <iphlpapi.h>
 #include <tlhelp32.h>
+#include <algorithm>
 #include <charconv>
 #include <cctype>
-#include <optional>
 
 namespace gui
 {
@@ -89,14 +89,18 @@ Text findGame()
 }
 
 // Read only top-level scalar keys. Preserve comments, whitespace and nested blocks byte-for-byte.
-static bool configure(std::string &text, std::optional<bool> mods, std::optional<bool> nativeMods,
-                      int &port, bool *configuredNativeMods = nullptr)
+static bool configure(std::string &text, int &port, std::string_view setting = {}, bool enabled = false,
+                      bool *nativeMods = nullptr, bool *allowUntrustedNativeMods = nullptr)
 {
     if (text.find('\0') != std::string::npos) return false;
     size_t i = text.starts_with("\xef\xbb\xbf") ? 3 : 0;
-    size_t modsAt = std::string::npos, modsSize = 0;
-    size_t nativeAt = std::string::npos, nativeSize = 0;
-    bool currentNativeMods = false;
+    struct Setting
+    {
+        std::string_view name;
+        bool enabled{};
+        size_t at{std::string::npos}, size{};
+    };
+    std::array settings{Setting{"mods"}, Setting{"native_mods", true}, Setting{"allow_untrusted_native_mods"}};
     int depth = 0, editor = 1;
     port = 13001;
     std::string_view key;
@@ -135,39 +139,37 @@ static bool configure(std::string &text, std::optional<bool> mods, std::optional
         std::string_view token(text.data() + begin, i - begin);
         if (quoted) ++i;
         if (!value) key = token;
-        else if (!depth && key == "mods")
+        else if (!depth)
         {
-            if (modsAt != std::string::npos) return false;
-            modsAt = begin;
-            modsSize = token.size();
-        }
-        else if (!depth && key == "native_mods")
-        {
-            if (nativeAt != std::string::npos) return false;
-            nativeAt = begin;
-            nativeSize = token.size();
-            currentNativeMods = token == "1";
-        }
-        else if (!depth && (key == "inventory_editor" || key == "inventory_editor_port"))
-        {
-            int &dest = key == "inventory_editor" ? editor : port;
-            auto parsed = std::from_chars(token.data(), token.data() + token.size(), dest);
-            if (parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size()) dest = 0;
+            const auto entry = std::ranges::find(settings, key, &Setting::name);
+            if (entry != settings.end())
+            {
+                if (entry->at != std::string::npos) return false;
+                entry->at = begin;
+                entry->size = token.size();
+                entry->enabled = token == "1";
+            }
+            else if (key == "inventory_editor" || key == "inventory_editor_port")
+            {
+                int &dest = key == "inventory_editor" ? editor : port;
+                auto parsed = std::from_chars(token.data(), token.data() + token.size(), dest);
+                if (parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size()) dest = 0;
+            }
         }
         value = !value;
     }
     if (depth || value) return false;
     if (!editor || port < 1 || port > 65535) port = 0;
-    if (configuredNativeMods) *configuredNativeMods = currentNativeMods;
-    if (mods)
+    if (nativeMods) *nativeMods = settings[1].enabled;
+    if (allowUntrustedNativeMods) *allowUntrustedNativeMods = settings[2].enabled;
+    if (!setting.empty())
     {
-        if (modsAt == std::string::npos) text += *mods ? "\r\n\"mods\" \"1\"\r\n" : "\r\n\"mods\" \"0\"\r\n";
-        else text.replace(modsAt, modsSize, *mods ? "1" : "0");
-    }
-    if (nativeMods)
-    {
-        if (nativeAt == std::string::npos) text += *nativeMods ? "\r\n\"native_mods\" \"1\"\r\n" : "\r\n\"native_mods\" \"0\"\r\n";
-        else text.replace(nativeAt, nativeSize, *nativeMods ? "1" : "0");
+        const auto entry = std::ranges::find(settings, setting, &Setting::name);
+        if (entry == settings.end()) return false;
+        if (entry->at == std::string::npos)
+            text.append("\r\n\"").append(setting).append(enabled ? "\" \"1\"\r\n" : "\" \"0\"\r\n");
+        else
+            text.replace(entry->at, entry->size, enabled ? "1" : "0");
     }
     return true;
 }
@@ -189,15 +191,15 @@ static bool saveConfig(const Text &path, const std::string &before, const std::s
     return false;
 }
 
-void loadNativeMods()
+void loadNativeModSettings()
 {
     std::string text;
     if (!readText(app.data + L"\\config.txt", text)) return;
     int port{};
-    configure(text, std::nullopt, std::nullopt, port, &app.nativeMods);
+    configure(text, port, {}, false, &app.nativeMods, &app.allowUntrustedNativeMods);
 }
 
-bool setNativeMods(bool enabled)
+static bool setNativeModSetting(std::string_view key, bool &setting, bool enabled)
 {
     if (app.game.process || app.build.process) return false;
     const Text path = app.data + L"\\config.txt";
@@ -205,10 +207,20 @@ bool setNativeMods(bool enabled)
     if (!readText(path, before)) return false;
     std::string after = before;
     int port{};
-    if (!configure(after, std::nullopt, enabled, port) ||
+    if (!configure(after, port, key, enabled) ||
         (after != before && !saveConfig(path, before, after))) return false;
-    app.nativeMods = enabled;
+    setting = enabled;
     return true;
+}
+
+bool setNativeMods(bool enabled)
+{
+    return setNativeModSetting("native_mods", app.nativeMods, enabled);
+}
+
+bool setAllowUntrustedNativeMods(bool enabled)
+{
+    return setNativeModSetting("allow_untrusted_native_mods", app.allowUntrustedNativeMods, enabled);
 }
 
 static bool clientRunning()
@@ -238,8 +250,8 @@ void Session::launch(bool enable)
     std::string before;
     if (!readText(config, before)) return error(W(L"Не удалось прочитать:\n", L"Couldn't read:\n") + config);
     auto after = before;
-    if (!configure(after, enable, app.nativeMods, port)) return error(W(L"Проверьте формат config.txt и дубликаты ключей mods/native_mods.",
-                    L"Check config.txt format and duplicate mods/native_mods keys."));
+    if (!configure(after, port, "mods", enable)) return error(W(L"Проверьте формат config.txt и дубликаты настроек модов.",
+                    L"Check config.txt format and duplicate mod settings."));
     copy = bin + L"\\cs2_gc.exe";
     if (!CopyFileW(exe.c_str(), copy.c_str(), TRUE))
         return error(W(L"Не удалось создать временную копию клиента:\n", L"Couldn't put a temporary copy of the client there:\n") +

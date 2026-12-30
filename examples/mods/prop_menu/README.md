@@ -26,8 +26,8 @@ While the handle is held, mouse input is denied to the game (the view does not
 rotate) and delivered to the panel, so tabs and tiles are clickable. If
 `UiToolkitAPI` is not exposed in the HUD script, the menu falls back to the
 `ui.set_cursor_visible` bridge method of the native `csforge_api` mod
-(`examples/native_mods/csforge_api`, Win32-level) — that path needs
-`"native_mods" "1"`. Lua mods can use the same native mod through
+(`examples/native_mods/csforge_api`, Win32-level). With `"native_mods" "1"`, the DLL must match a SHA-256
+on the GitHub list or be allowed by `"allow_untrusted_native_mods" "1"`. Lua mods can use the same native mod through
 `csforge.ui.set_cursor_visible(bool)` / `csforge.ui.show_cursor()` /
 `csforge.ui.hide_cursor()`.
 

@@ -72,7 +72,7 @@ struct App
 {
     HWND window{};
     Text dir, data, root, ini, status;
-    bool console{}, novid{}, nativeMods{};
+    bool console{}, novid{}, nativeMods{true}, allowUntrustedNativeMods{};
     Session game;
     Task skin, weapon, music, build;
     std::array<Task *, 3> editors{&skin, &weapon, &music};
@@ -92,8 +92,10 @@ void open(const Text &path);
 void browse(int port);
 void openEditor(Task &task);
 void pack();
+void showMods();
 void bots(const Text &level);
 void shutdownEditors();
-void loadNativeMods();
+void loadNativeModSettings();
 bool setNativeMods(bool enabled);
+bool setAllowUntrustedNativeMods(bool enabled);
 }

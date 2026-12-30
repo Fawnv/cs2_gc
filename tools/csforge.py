@@ -802,7 +802,7 @@ def check_set(mods: list[dict], diag: Diagnostics, game_version: str = "",
                         diag.error(scope, "requires csforge_api.dll; native DLLs are supported only on Windows")
                     elif not (data_dir / "native_mods" / "csforge_api.dll").is_file():
                         diag.error(scope, f"requires csforge_api.dll; install it in {data_dir / 'native_mods'}")
-                    elif config_mods_state(data_dir, "native_mods") in ("0", "missing"):
+                    elif config_mods_state(data_dir, "native_mods") == "0":
                         diag.error(scope, 'requires csforge_api.dll; enable "native_mods" "1" in config.txt')
                 continue
             dep = by_id.get(name.lower())
