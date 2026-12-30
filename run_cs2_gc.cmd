@@ -3,10 +3,9 @@ rem Starts CS2 with cs2_gc (always -insecure, VAC off) and cleans up after it.
 rem Normal CS2 is unaffected: launch it from Steam as usual.
 rem
 rem cs2_gc.exe has to sit next to cs2.exe to start the engine, so it is copied
-rem there only for this session and removed (with any crash dumps) when the game
-rem closes. All gc data (config, inventory, log, editor) stays in release\cs2_gc.
-rem Keep this window open while playing. If it gets closed early, run
-rem cleanup_cs2_folder.cmd afterwards.
+rem there only for this session. Existing files are never overwritten.
+rem Keep this window open while playing. After interruption, inspect the leftover
+rem launcher manually. Existing data directories and crash dumps are preserved.
 rem Extra launch options are passed through, e.g.  run_cs2_gc.cmd -novid -console
 setlocal
 
@@ -21,14 +20,24 @@ if not exist "%CS2_BIN%\cs2.exe" (
     exit /b 1
 )
 
-copy /Y "%~dp0release\cs2_gc.exe" "%CS2_BIN%\cs2_gc.exe" >nul || (
-    echo Could not copy cs2_gc.exe next to cs2.exe.
+set "GC_COPY_FROM=%~dp0release\cs2_gc.exe"
+set "GC_COPY_TO=%CS2_BIN%\cs2_gc.exe"
+rem The no-overwrite copy also refuses collisions with another session.
+powershell.exe -NoProfile -NonInteractive -Command "try { [IO.File]::Copy($env:GC_COPY_FROM,$env:GC_COPY_TO,$false) } catch { Write-Error $_; exit 1 }" || (
+    echo Could not create a new launcher copy; existing files were left untouched.
     pause
     exit /b 1
 )
 
 echo CS2 with cs2_gc is running. Inventory editor: http://127.0.0.1:13001/
-echo Do not close this window: cs2_gc files are removed from the CS2 folder when the game exits.
+echo Keep this window open so it can remove its own launcher copy.
 start "" /wait "%CS2_BIN%\cs2_gc.exe" -insecure -gcdata "%GC_DATA%" %*
 
-call "%~dp0cleanup_cs2_folder.cmd" /quiet
+rem Only remove the unmodified regular file this call created, never a directory/link.
+if not exist "%GC_COPY_TO%" exit /b 0
+powershell.exe -NoProfile -NonInteractive -Command "try { $p=$env:GC_COPY_TO; $a=[IO.File]::GetAttributes($p); if ($a -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)) { exit 1 }; $fc=Join-Path $env:SystemRoot 'System32\fc.exe'; & $fc /B $env:GC_COPY_FROM $p > $null; if ($LASTEXITCODE -ne 0) { exit 1 }; [IO.File]::Delete($p) } catch { Write-Error $_; exit 1 }" || goto keep_copy
+exit /b 0
+
+:keep_copy
+echo Launcher copy changed or could not be verified; leaving it in place.
+exit /b 1

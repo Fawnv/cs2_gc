@@ -1,77 +1,55 @@
 # Native mods
 
-Native mods are Windows x64 DLLs placed directly in `cs2_gc\native_mods`. They are loaded
-only when `config.txt` has `"native_mods" "1"` (off by default; the launcher warns before
-enabling them). With `"native_mods" "0"` no DLL is loaded, and every skipped DLL is named in
-a `Native mod skipped` line in `gc_log.txt`. DLLs run arbitrary code inside the game process,
-so only use files from sources you trust.
-
-The host loads only top-level `.dll` files in `native_mods`, in sorted file name order.
+`hello_native_mod.c` is a minimal Windows x64 DLL for testing `native_mods`.
+`csforge_api/` provides shared bridge methods for CSForge mods, including
+Win32 cursor visibility (also exposed to Lua as `csforge.ui.*`) and Panorama
+diagnostic logging. `physgun/` is a
+standalone GMod-style physgun (grab/freeze physics props, `physgun.*` bridge
+methods, status label in `examples/mods/physgun`).
 
 ## ABI v1
 
-[`cs2_gc/native_mod_api.h`](../../cs2_gc/native_mod_api.h) is the complete, self-contained C
-and C++ contract. It has no dependency on other `cs2_gc` headers. The host calls:
+Headers: `cs2_gc/native_mod_api.h`.
+
+A native mod exports:
 
 ```c
-int32_t CsForgeNativeMod_GetApiV1(uint32_t host_abi, CsforgeNativeModV1 *mod_api);
+int32_t __cdecl CsForgeNativeMod_GetApiV1(uint32_t hostAbi, CsforgeNativeModV1 *modApi);
 ```
 
-`host_abi` is `CSFORGE_NATIVE_HOST_ABI_V1` (1). The host passes a zero-initialized
-`CsforgeNativeModV1` with `struct_size` set; the mod returns non-zero and fills the table
-with `abi_version = CSFORGE_NATIVE_MOD_ABI_V1`, a stable non-empty `id`, and all lifecycle
-callbacks (`init`, `tick`, `can_handle`, `on_bridge`, `shutdown`). Returning 0 or an
-incompatible table causes the DLL to be rejected and logged before `init` runs.
+The host sends `CSFORGE_NATIVE_HOST_ABI_V1` and a table of host callbacks (`log`, `get_data_path`,
+`get_game_path`). The DLL fills `CsforgeNativeModV1` with its id and lifecycle callbacks:
 
-Lifecycle:
+- `init(context, host)` — called once during `NativeMods::Install()` after config is loaded.
+- `tick(context)` — called from the game-thread `SteamAPI_RunCallbacks` hook.
+- `can_handle(context, method)` — called on the ClientGC thread; it must only inspect the method name.
+- `on_bridge(context, request_id, method, params_json, result, error)` — called on the game thread from `tick`;
+  return `1` with a JSON result, `-1` with an error, or `0` to decline.
+- `shutdown(context)` — called by `NativeMods::Shutdown()`.
 
-- `init(context, host)` runs once during startup, before Steam hooks are installed. It
-  returns non-zero on success. If it returns 0 the mod is rejected; `shutdown` is not called.
-  The host table provides `log`, `get_data_path` and `get_game_path`. The path callbacks
-  return the required buffer size including the NUL byte, support size queries with
-  `buffer == NULL`, truncate safely, and return absolute paths without a trailing separator.
-- `tick(context)` runs on the game thread from the Steam callback hook, after that frame's
-  queued bridge requests. Keep it short.
-- `can_handle(context, method)` runs on the ClientGC worker thread when a bridge request
-  arrives. It must only inspect the method name and return non-zero to claim it—no game or
-  entity APIs and no blocking.
-- `on_bridge(context, request_id, method, params_json, result_json, result_capacity,
-  error, error_capacity)` runs on the game thread from `tick`. If several mods claim a
-  method they are tried in load order. Return `> 0` with a NUL-terminated JSON value in
-  `result_json` (delivered to JS as `result.native`), return `< 0` with an optional
-  NUL-terminated error message, or return `0` to decline so the next claimant is tried. If
-  all claimants decline, the bridge request fails.
-- `shutdown(context)` runs once on the normal host shutdown path after the game loop
-  returns, for every mod whose `init` succeeded. No callbacks follow it. It is not called
-  on a crash or forced process termination.
+Legacy DLLs without the exported function still load, with a log line, and receive no lifecycle calls.
 
-C++ exceptions must not cross the ABI boundary. ABI v1 limits: method names up to 256 bytes,
-params up to 1 MiB, result buffer 1 MiB including NUL, error buffer 4096 bytes including
-NUL, and up to 256 queued bridge requests. Invalid, oversized or over-capacity requests fail
-with an explicit bridge error. An unclaimed method falls back to the event bus; a method
-claimed by a native mod never does.
+## Bridge flow
 
-## Legacy DLLs
+`CsforgeBridge.Invoke(method, params)` → `GcBridge::ProcessRequest` → `NativeMods::EnqueueBridge` on the ClientGC
+thread. The queue only copies the method/params and asks each mod's `can_handle`. The actual `on_bridge` callback
+runs in `NativeMods::Tick()` on the game thread, so entity APIs are never called from the GC worker thread.
+Responses go back through `event.strings["result"]` and the existing Panorama mailbox; no new transport is needed.
+If no native mod claims a method, the existing `on_bridge` event-bus fallback still runs. A full queue returns an
+explicit bridge error instead of hanging.
 
-A DLL without the `CsForgeNativeMod_GetApiV1` export keeps the old load-only behavior: the
-host still loads it and writes `Loaded native mod: <path>` to `gc_log.txt`, but makes no
-lifecycle or bridge calls into it. This preserves existing DLLs while ABI v1 mods opt in by
-exporting the symbol.
+## Examples
 
-## Test DLL
-
-`hello_native_mod.c` is a minimal legacy Windows x64 DLL for testing `native_mods`. Build
-and place it into the release data folder:
+Build the compatibility test DLL:
 
 ```bat
 examples\native_mods\build.cmd
 ```
 
-With `"native_mods" "1"` it writes `hello_native_mod_loaded.txt` next to itself
-(`release\cs2_gc\native_mods\hello_native_mod_loaded.txt`) and adds a `Loaded native mod`
-line to `gc_log.txt`. With `"native_mods" "0"` it is not executed and gets a
-`Native mod skipped` line instead.
+Build csforge_api and physgun the same way (`csforge_api\build.cmd`,
+`physgun\build.cmd`); both land in `release\cs2_gc\native_mods\`.
 
-The isolated ABI host contract test is built as `cs2_gc_native_abi_test` with test fixture
-DLLs; it covers validation, init failure without shutdown, legacy loading, disabled skipping,
-threaded bridge routing, bounded queues, callbacks and shutdown without needing CS2.
+Then enable `"native_mods" "1"` in `config.txt` and start the game.
+`hello_native_mod` writes `hello_native_mod_loaded.txt` next to itself.
+
+With `"native_mods" "0"` no DLL is loaded; `gc_log.txt` does not receive `Loaded native mod` lines.

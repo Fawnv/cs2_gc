@@ -1,0 +1,14 @@
+// Physgun status label: JS put into the HUD money script, same HUD surface as prop_menu.
+// All grabbing/freezing happens in the native physgun DLL (examples/native_mods/physgun);
+// this file only polls physgun.status over the bridge and draws one hint label.
+"panorama"
+{
+	"menu"
+	{
+		"file"		"panorama/scripts/hud/hudmoney.vts_c"
+		"selector"	"panorama/physgun.selector.txt"
+		"mode"		"after"
+		"patchpoint"	"physgun.install"
+		"code"		"panorama/physgun.js"
+	}
+}

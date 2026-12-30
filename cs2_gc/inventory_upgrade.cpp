@@ -16,9 +16,8 @@ InventoryChangeMessages Inventory::TouchItem(uint64_t itemId)
     }
 
     InventoryModify modify;
-    ItemDesc desc = item->GetDesc();
-    modify.UpdateFromDesc(*item, std::move(desc));
-    return FinishChanges(modify);
+    modify.MarkItemUpdated(item->LowId());
+    return FinishChanges(modify, std::nullopt, {}, Persistence::RuntimeOnly);
 }
 
 uint32_t Inventory::UpgradeTier(Rarity rarity, Quality quality)

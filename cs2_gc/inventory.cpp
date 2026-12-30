@@ -7,6 +7,8 @@
 #include "inventory_messages.h"
 #include "inventory_modify.h"
 #include "keyvalue.h"
+#include <chrono>
+#include <filesystem>
 #include "random.h"
 
 #include "base_gcmessages.pb.h"
@@ -254,7 +256,8 @@ void Inventory::SendChangesToEditor(const InventoryModify &modify)
 InventoryChangeMessages Inventory::FinishChanges(
     InventoryModify &modify,
     std::optional<EGCItemCustomizationNotification> customizationType,
-    std::initializer_list<uint64_t> customizationItemIds)
+    std::initializer_list<uint64_t> customizationItemIds,
+    Persistence persistence)
 {
     InventoryChangeMessages messages;
 
@@ -290,7 +293,10 @@ InventoryChangeMessages Inventory::FinishChanges(
     if (modify.HasChanges())
     {
         SendChangesToEditor(modify);
-        WriteToFile();
+        if (persistence == Persistence::Save)
+        {
+            WriteToFile();
+        }
     }
 
     assert(!modify.m_finished);
@@ -563,6 +569,31 @@ Item &Inventory::CreateItem(InventoryModify &modify, ItemDesc &&desc)
     return it->second;
 }
 
+// An empty or unrelated KV file can parse successfully but is not an inventory.
+static bool HasInventorySections(const KeyValue &root)
+{
+    bool found = false;
+    for (const KeyValue &section : root.Subkeys())
+    {
+        const auto name = section.Name();
+        if (name != "items" && name != "account" && name != "default_equips")
+            continue; // allow extensions alongside recognized data
+        if (!section.IsBlock())
+            return false;
+        if (name != "account")
+        {
+            for (const KeyValue &entry : section.Subkeys())
+            {
+                uint32_t id{};
+                if (!entry.IsBlock() || !FromString(entry.Name(), id))
+                    return false;
+            }
+        }
+        found = true; // even a deliberately empty items block is valid
+    }
+    return found;
+}
+
 void Inventory::ReadFromFile()
 {
     const std::string &path = InventoryFilePath();
@@ -572,23 +603,17 @@ void Inventory::ReadFromFile()
     }
 
     KeyValueRead inventoryRead{ path.c_str() };
-    if (!inventoryRead.Complete())
+    if (!inventoryRead.Complete() || !HasInventorySections(inventoryRead.Root()))
     {
         // going on would mean an empty inventory, or one without the items after the damaged place,
         // and the first save would write that over the file
-        Platform::Error("%s is damaged: it can't be read, or its braces and quotes don't match "
-                        "(a block or a string isn't closed, or there is a '}' too many).\n\n"
+        Platform::Error("%s is empty, unreadable, malformed, or has no valid inventory sections.\n\n"
                         "cs2_gc stops here, or the game would save an inventory without the items it couldn't read.\n\n"
-                        "Fix the file, or put %s.bak in its place (the inventory as the last start read it, "
-                        "if there was one), or delete the file to start a new inventory.",
+                        "Review %s.bak (preserved backup) and %s.bak.latest (recent readable snapshot), "
+                        "if available. Restore the copy you trust, or move the file aside to start fresh.",
+            path.c_str(),
             path.c_str(),
             path.c_str());
-    }
-
-    // the inventory as this start found it, in case something ruins it while playing
-    if (!Platform::CopyTo(path, path + ".bak"))
-    {
-        Platform::Print("Could not copy {} to {}.bak\n", path, path);
     }
 
     const KeyValue &inventoryKey = inventoryRead.Root();
@@ -619,6 +644,41 @@ void Inventory::ReadFromFile()
             uint32_t slotId = defaultEquipKey.GetNumber<uint32_t>("slot_id");
             m_defaultEquips.emplace_back(defIndex, classId, slotId);
         }
+    }
+
+    // Never truncate an existing backup on a failed copy. Validate the actual
+    // staged bytes too: the live file might have changed since we read it.
+    const std::string backup = path + ".bak";
+    const std::string latest = backup + ".latest";
+    const std::string staged = std::format("{}.tmp.{}", latest, std::chrono::steady_clock::now().time_since_epoch().count());
+    FILE *slot = Platform::OpenFile(staged, "wbx");
+    if (slot)
+    {
+        bool updated = false;
+        if (fclose(slot) == 0 && Platform::CopyTo(path, staged))
+        {
+            KeyValueRead copy{ staged.c_str() };
+            if (copy.Complete() && HasInventorySections(copy.Root()))
+            {
+                // Correct syntax does not prove that the values are good. Never
+                // rotate over an existing baseline, even after repeated starts.
+                std::error_code ec;
+                std::filesystem::copy_file(std::filesystem::u8path(staged), std::filesystem::u8path(backup),
+                    std::filesystem::copy_options::skip_existing, ec);
+                if (ec)
+                    Platform::Print("Could not create preserved backup {}: {}\n", backup, ec.message());
+                updated = Platform::ReplaceWith(staged, latest);
+            }
+        }
+        if (!updated)
+        {
+            Platform::RemoveFile(staged);
+            Platform::Print("Could not update {}; keeping the previous backup\n", latest);
+        }
+    }
+    else
+    {
+        Platform::Print("Could not stage {}; keeping the previous backup\n", latest);
     }
 
     FixPaintedQualities();
@@ -886,6 +946,13 @@ bool Inventory::EquipItem(InventoryModify &modify, uint64_t itemId, uint32_t cla
     uint32_t defIndex, paintKitIndex;
     if (IsDefaultItemId(itemId, defIndex, paintKitIndex))
     {
+        if (std::ranges::any_of(m_defaultEquips, [=](const DefaultEquip &equip) {
+            return equip.defIndex == defIndex && equip.classId == classId && equip.slotId == slotId;
+        }))
+        {
+            return true;
+        }
+
         // if an item is equipped in this slot, unequip it first
         UnequipItem(modify, classId, slotId);
 
@@ -902,6 +969,13 @@ bool Inventory::EquipItem(InventoryModify &modify, uint64_t itemId, uint32_t cla
     {
         Platform::Print("EquipItem: no such item {}!!!!\n", itemId);
         return false; // didn't modify anything
+    }
+
+    if (std::ranges::any_of(item->GetDesc().equips, [=](const ItemEquip &equip) {
+        return equip.Class() == classId && equip.Slot() == slotId;
+    }))
+    {
+        return true;
     }
 
     // if an item is equipped in this slot, unequip it first
@@ -1858,7 +1932,7 @@ InventoryChangeMessages Inventory::SetTransientCustomName(uint64_t itemId, std::
     InventoryModify modify;
     it->second.SetTransientCustomName(std::move(name));
     modify.MarkItemUpdated(it->second.LowId());
-    return FinishChanges(modify);
+    return FinishChanges(modify, std::nullopt, {}, Persistence::RuntimeOnly);
 }
 
 bool Inventory::HasItem(uint64_t itemId) const

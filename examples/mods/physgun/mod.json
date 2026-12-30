@@ -1,0 +1,10 @@
+{
+  "id": "physgun",
+  "name": "Physgun",
+  "author": "Idris",
+  "version": "0.4.0",
+  "description": "Local Physgun on the Zeus equipment slot. Grab props, bots and players. Hold R and move the mouse to rotate props. Requires the Physgun DLL and native_mods.",
+  "api": 1,
+  "enabled": true,
+  "priority": 0
+}

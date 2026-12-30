@@ -120,11 +120,20 @@ const CsforgeNativeHostV1 s_hostApi{
 #ifdef _WIN32
 void LoadNativeMod(const std::filesystem::path &dll)
 {
+    // Let CSForge report invalid DLLs instead of waiting for a Windows error dialog.
+    DWORD previousErrorMode{};
+    const BOOL restoreErrorMode = SetThreadErrorMode(
+        GetThreadErrorMode() | SEM_FAILCRITICALERRORS, &previousErrorMode);
     HMODULE module = LoadLibraryExW(dll.c_str(), nullptr,
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    const DWORD loadError = module ? ERROR_SUCCESS : GetLastError();
+    if (restoreErrorMode)
+    {
+        SetThreadErrorMode(previousErrorMode, nullptr);
+    }
     if (!module)
     {
-        Platform::Print("Couldn't load native mod {} (Windows error {})\n", dll.string(), GetLastError());
+        Platform::Print("Couldn't load native mod {} (Windows error {})\n", dll.string(), loadError);
         return;
     }
 
@@ -219,6 +228,19 @@ void Install()
     {
         LoadNativeMod(dll);
     }
+#endif
+}
+
+bool IsLoaded(std::string_view id)
+{
+#ifdef _WIN32
+    std::lock_guard lock{ s_mutex };
+    return std::any_of(s_modules.begin(), s_modules.end(), [id](const auto &mod) {
+        return id == mod->api.id;
+    });
+#else
+    (void)id;
+    return false;
 #endif
 }
 

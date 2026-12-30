@@ -1,8 +1,10 @@
 #include "stdafx.h"
+#include "config.h"
 #include "mod_internal.h"
 #include "mod_json.h"
 #include "mod_version.h"
 #include "keyvalue.h"
+#include "native_mods.h"
 #include "platform.h"
 #include "vpk.h"
 
@@ -39,6 +41,34 @@ struct Dependency
     std::string rangeText; // as written, empty = any version
     VersionRange range;
 };
+
+constexpr std::string_view CsforgeApiId = "csforge_api";
+
+std::string CsforgeApiProblem(const Dependency &dep)
+{
+    if (!dep.rangeText.empty() && dep.rangeText != "*")
+    {
+        return "csforge_api has no version metadata; use \"csforge_api\" or \"csforge_api *\" in depends";
+    }
+    if (NativeMods::IsLoaded(CsforgeApiId))
+    {
+        return {};
+    }
+#ifdef _WIN32
+    if (!GetConfig().m_nativeMods)
+    {
+        return "requires csforge_api.dll; install it in cs2_gc/native_mods and enable \"native_mods\" \"1\" in config.txt";
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(Utf8Path(Platform::DataPath("native_mods/csforge_api.dll")), ec))
+    {
+        return "requires csforge_api.dll; install it in cs2_gc/native_mods and restart CSForge";
+    }
+    return "requires csforge_api.dll, but it isn't loaded; check earlier native mod messages in gc_log.txt and restart CSForge";
+#else
+    return "requires csforge_api.dll; native DLLs are supported only on Windows";
+#endif
+}
 
 struct ModManifest
 {
@@ -632,6 +662,16 @@ ResolvedMods ResolveMods()
             }
             for (const Dependency &dep : mods[i].depends)
             {
+                if (Lower(dep.name) == CsforgeApiId)
+                {
+                    if (std::string why = CsforgeApiProblem(dep); !why.empty())
+                    {
+                        block(i, std::move(why));
+                        changed = true;
+                        break;
+                    }
+                    continue;
+                }
                 size_t j = findMod(dep.name);
                 std::string why;
                 if (j == count)
@@ -720,6 +760,10 @@ ResolvedMods ResolveMods()
         }
         for (const Dependency &dep : mods[i].depends)
         {
+            if (Lower(dep.name) == CsforgeApiId)
+            {
+                continue;
+            }
             size_t j = findMod(dep.name);
             if (j < count && mods[j].info.enabled && !blocked[j])
             {

@@ -310,6 +310,21 @@ class WeaponEditorTest(unittest.TestCase):
         self.assertEqual(item["item_quality"], "normal")
         self.editor.remove("custom_ak")
 
+    def test_zeus_rebuild_removes_meter_draw_without_empty_buffers(self):
+        donor = self.editor.donor("weapon_taser")
+        stock = s2.Resource.parse(donor.model_info(self.game).blob)
+        draft = self.editor.new_draft({"donor": donor.key})
+        self.editor.update_draft({"id": draft["id"], "model": self._obj_url(), "modelName": "tool.obj"})
+        rebuilt = s2.Resource.parse(self.editor.draft_model(self.editor.draft(draft["id"])).blob)
+        mesh = s2.KV3(rebuilt.block("CTRL")).decode()["embedded_meshes"][0]
+        metadata = s2.KV3(rebuilt.blocks[mesh["m_nDataBlock"]][1]).decode()
+        self.assertEqual(len(metadata["m_sceneObjects"][0]["m_drawCalls"]), 1)
+        for key in ("m_vertexBuffers", "m_indexBuffers"):
+            meter = mesh[key][1]
+            self.assertGreater(meter["m_nElementCount"], 0)
+            slot = meter["m_nBlockIndex"]
+            self.assertEqual(rebuilt.blocks[slot], stock.blocks[slot])
+
     def test_model_names_itself(self):
         """The model file has to carry the path it is stored at: a model whose own m_name is the
         donor's is a model the client resolves under a name it doesn't have. Its material is a `.vmat`

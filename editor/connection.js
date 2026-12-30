@@ -132,7 +132,8 @@ export class InventoryConnection {
   modify(item, label) {
     if (!this.canMutate || !this.inventory.items.has(item.highId)) throw new Error('Saving requires a synchronized connection and an existing item.');
     this.socket.send(encodeModify(structuredClone(item)));
-    this.modification = { highId: item.highId, message: `Saved ${label}.` };
+    // Sending queues the edit; this protocol does not acknowledge writing it to disk.
+    this.modification = { highId: item.highId, message: `Changes sent for ${label}; saving to disk is unconfirmed.` };
     this.onChange(this);
   }
 

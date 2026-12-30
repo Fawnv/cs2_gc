@@ -65,6 +65,7 @@ public:
     void BinaryWriteToString(std::string &buffer) const;
 
     std::string_view Name() const { return m_name; }
+    bool IsBlock() const { return std::holds_alternative<std::vector<KeyValue>>(m_value); }
 
     std::string_view String() const
     {

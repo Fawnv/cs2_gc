@@ -4,6 +4,7 @@
 #include "inventory.h"
 #include "inventory_messages.h"
 #include "mod_internal.h"
+#include "native_mods.h"
 #include "mod_loader.h"
 #include "platform.h"
 
@@ -915,6 +916,45 @@ int LuaInventoryGrantXp(lua_State *L)
     return 1;
 }
 
+// Cursor visibility lives on the game thread, so Lua (GC thread) only queues the
+// request: NativeMods routes it to the native mod that claims
+// "ui.set_cursor_visible" (examples/native_mods/csforge_api) and its on_bridge
+// callback applies it there. Returns (queued, errorOrNil).
+int QueueCursorVisible(lua_State *L, bool visible)
+{
+    const char *params = visible ? "{\"visible\":true}" : "{\"visible\":false}";
+    const int route = NativeMods::EnqueueBridge(0, "ui.set_cursor_visible", params, {});
+    lua_pushboolean(L, route == 1 ? 1 : 0);
+    if (route == 1)
+    {
+        lua_pushnil(L);
+    }
+    else if (route == 0)
+    {
+        lua_pushliteral(L, "no native mod handles ui.set_cursor_visible (load csforge_api.dll with \"native_mods\" \"1\")");
+    }
+    else
+    {
+        lua_pushliteral(L, "native bridge queue is full");
+    }
+    return 2;
+}
+
+int LuaUiSetCursorVisible(lua_State *L)
+{
+    return QueueCursorVisible(L, lua_toboolean(L, 1) != 0);
+}
+
+int LuaUiShowCursor(lua_State *L)
+{
+    return QueueCursorVisible(L, true);
+}
+
+int LuaUiHideCursor(lua_State *L)
+{
+    return QueueCursorVisible(L, false);
+}
+
 int LuaInventoryTouch(lua_State *L)
 {
     LuaRuntimeImpl *self = CheckInventoryMutable(L);
@@ -1026,6 +1066,12 @@ void LuaRuntimeImpl::CreateCsforgeTable(int modIndex)
     setFunction("set", LuaStorageSet);
     setFunction("save", LuaStorageSave);
     lua_setfield(L, tableIndex, "storage");
+
+    lua_newtable(L);
+    setFunction("set_cursor_visible", LuaUiSetCursorVisible);
+    setFunction("show_cursor", LuaUiShowCursor);
+    setFunction("hide_cursor", LuaUiHideCursor);
+    lua_setfield(L, tableIndex, "ui");
 
     lua_newtable(L);
     setFunction("add_item", LuaInventoryAdd);

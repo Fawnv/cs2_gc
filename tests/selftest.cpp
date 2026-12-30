@@ -572,10 +572,18 @@ int main(int argc, char **argv)
             CHECK(proto.class_id() == 2 && proto.slot_id() == 14 && proto.item_definition() == 7, "created slot is class 2 / slot 14 / def 7");
         }
 
+        GcEventBus &bus = GcEventBus::Get();
+        int saves = 0;
+        bus.Subscribe(GcEventType::InventorySave, "equip_test", 0, [&](GcEvent &) { ++saves; });
+        inventory.AdjustEquipSlots(adjust);
+        CHECK(saves == 0, "equipping the same default item again skips the save");
+
         // same slot, different default item -> update
         slot->set_item_id(ItemIdDefaultItemMask | 60);
         InventoryChangeMessages change = inventory.AdjustEquipSlots(adjust);
         CHECK(change.client.updated.objects_modified_size() == 1, "re-equip same slot -> %d update", change.client.updated.objects_modified_size());
+        CHECK(saves == 1, "changing the equipped item saves the inventory");
+        bus.UnsubscribeMod("equip_test");
 
         // clear the slot
         slot->set_item_id(0);
@@ -2315,6 +2323,23 @@ int main(int argc, char **argv)
                 && hasProblem(addonStatus, false, "unknown field \"unknown_field\"") && statusOf(statuses, "base").problems.empty(),
             "manifest: addon loaded, its unknown field is one warning and base has no problems");
 
+        reset();
+        write("mods\\fake_api\\mod.json", R"({ "id": "csforge_api" })");
+        write("mods\\needs_api\\mod.json", R"({ "id": "needs_api", "depends": ["csforge_api"] })");
+        write("mods\\needs_api\\files\\sounds\\cs2gc_test\\needs_api.txt", "needs API");
+        write("mods\\api_addon\\mod.json", R"({ "id": "api_addon", "depends": ["needs_api"] })");
+        write("mods\\free\\mod.json", R"({ "id": "free" })");
+        write("mods\\free\\files\\sounds\\cs2gc_test\\free.txt", "free");
+        built = ModLoader::Build();
+        statuses = ModLoader::ModStatuses();
+        const ModStatus needsApi = statusOf(statuses, "needs_api");
+        const ModStatus apiAddon = statusOf(statuses, "api_addon");
+        CHECK(built && needsApi.info.blocked && hasProblem(needsApi, true, "requires csforge_api.dll")
+                && apiAddon.info.blocked && hasProblem(apiAddon, true, "requires csforge_api.dll")
+                && !readVpkText("sounds/cs2gc_test/needs_api.txt").first
+                && readVpkText("sounds/cs2gc_test/free.txt").first,
+            "depends: csforge_api needs a loaded native provider, and only its dependents are blocked");
+
         // a disabled dependency blocks only its dependents; other mods still load
         reset();
         write("mods\\dep\\mod.json", R"({ "id": "dep", "version": "2.1.0", "enabled": false })");
@@ -3606,6 +3631,9 @@ int main(int argc, char **argv)
         const uint64_t mailboxItem = bought.empty() ? 0 : bought[0];
         CHECK(mailboxItem != 0, "bridge test has a real item to use as the mailbox");
 
+        int saves = 0;
+        bus.Subscribe(GcEventType::InventorySave, "bridge_save_test", 0, [&](GcEvent &) { ++saves; });
+
         GcBridge bridge;
         bridge.Init();
 
@@ -3709,6 +3737,11 @@ int main(int argc, char **argv)
         ack();
         CHECK(!bridge.HasPendingMessage() && readMailbox(mailboxItem).empty(),
             "after the ack the original name comes back");
+        CHECK(saves == 0, "sending and acknowledging a bridge response skips inventory saves");
+
+        InventoryChangeMessages refreshed = inventory.TouchItem(mailboxItem);
+        CHECK(refreshed.client.updated.objects_modified_size() == 1 && saves == 0,
+            "refreshing an item sends an update without saving the inventory");
 
         // subscription and a real GC event on the way out
         CHECK(sendRequest(R"({"id":2,"method":"subscribe","params":{"events":["on_purchase"]}})", false)
@@ -3720,6 +3753,7 @@ int main(int argc, char **argv)
 
         std::vector<uint64_t> more;
         inventory.PurchaseItems({ 4001 }, more);
+        CHECK(saves == 1, "a real purchase still saves the inventory");
         CHECK(bridge.QueuedMessages() == 1, "a subscribed GC event is queued for the browser (%zu)", bridge.QueuedMessages());
         CHECK(bridge.Flush(inventory, mailbox), "bridge sends the event");
         const std::string eventName = readMailbox(mailboxItem);

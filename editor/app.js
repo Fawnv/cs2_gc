@@ -473,7 +473,9 @@ $('wear').addEventListener('keydown', event => {
 // editing an item of the inventory: the fields follow the item until one is changed
 const RARITIES = [[0, 'Stock'], [1, 'Consumer'], [2, 'Industrial'], [3, 'Mil-Spec'], [4, 'Restricted'], [5, 'Classified'], [6, 'Covert'], [7, 'Contraband']];
 const QUALITIES = [[0, 'Normal'], [1, 'Genuine'], [2, 'Vintage'], [3, '★ Unusual'], [4, 'Unique'], [9, 'StatTrak™'], [12, 'Souvenir']];
-let editId = null, editDirty = false;
+let editKey = null, editDirty = false;
+const editFields = ['edit-rarity', 'edit-quality', 'edit-wear', 'edit-seed', 'edit-counter', 'edit-name'];
+const editDrafts = new Map(); // in-memory only; never send a restored draft automatically
 const attributeOf = (item, id) => item.attributes.find(a => a.defIndex === id)?.value;
 function fillOptions(select, options, value) {
   const list = options.some(([v]) => v === value) ? options : [...options, [value, `Other (${value})`]];
@@ -482,12 +484,16 @@ function fillOptions(select, options, value) {
 }
 function renderEdit(item) {
   $('edit-controls').hidden = !item;
-  if (!item) { editId = null; return; }
+  if (!item) { editKey = null; editDirty = false; return; }
+  const key = `${item.highId}:${item.defIndex}`;
+  const draft = editDrafts.get(key);
+  editDirty = !!draft;
   $('save').disabled = !connection.canMutate || !editDirty;
-  if (editId === item.highId && editDirty) return;
-  editId = item.highId; editDirty = false;
-  fillOptions($('edit-rarity'), RARITIES, item.rarity);
-  fillOptions($('edit-quality'), QUALITIES, item.quality);
+  $('discard-edit').disabled = !editDirty;
+  if (editKey === key && draft) return;
+  editKey = key;
+  fillOptions($('edit-rarity'), RARITIES, draft ? Number(draft.fields['edit-rarity']) : item.rarity);
+  fillOptions($('edit-quality'), QUALITIES, draft ? Number(draft.fields['edit-quality']) : item.quality);
   $('edit-paint').hidden = attributeOf(item, 6) === undefined;
   $('edit-wear').value = attributeOf(item, 8) ?? '0';
   $('edit-seed').value = Math.round(Number(attributeOf(item, 7) ?? 0));
@@ -498,16 +504,35 @@ function renderEdit(item) {
   $('edit-counter').value = kills ?? 0;
   $('edit-counter-label').hidden = kills === undefined || item.defIndex === 1201;
   $('edit-name').value = attributeOf(item, 111) ?? '';
-  $('edit-status').textContent = connection.modification?.highId === item.highId ? connection.modification.message : '';
-  $('edit-status').classList.remove('status-error');
+  if (draft) {
+    for (const id of editFields) $(id).value = draft.fields[id];
+    $('edit-stattrak').checked = draft.statTrak;
+    $('edit-counter-label').hidden = !draft.statTrak || item.defIndex === 1201;
+  }
+  $('edit-status').textContent = draft ? (draft.message || 'Local draft restored. Review before sending.') :
+    (connection.modification?.highId === item.highId ? connection.modification.message : '');
+  $('edit-status').classList.toggle('status-error', !!draft?.error);
 }
 function editChanged() {
+  if (editKey === null) return;
+  editDrafts.set(editKey, {
+    fields: Object.fromEntries(editFields.map(id => [id, $(id).value])),
+    statTrak: $('edit-stattrak').checked,
+  });
   editDirty = true;
+  $('discard-edit').disabled = false;
   $('edit-status').textContent = '';
   $('edit-status').classList.remove('status-error');
   $('save').disabled = !connection.canMutate;
 }
-for (const id of ['edit-rarity', 'edit-quality', 'edit-wear', 'edit-seed', 'edit-counter', 'edit-name']) $(id).addEventListener('input', editChanged);
+for (const id of editFields) $(id).addEventListener('input', editChanged);
+$('discard-edit').addEventListener('click', () => {
+  if (editKey === null) return;
+  editDrafts.delete(editKey);
+  const item = connection.inventory.items.get(selectedId);
+  if (connection.modification?.highId === item?.highId) connection.modification = null;
+  renderEdit(item);
+});
 $('edit-stattrak').addEventListener('change', () => {
   const on = $('edit-stattrak').checked;
   $('edit-counter-label').hidden = !on;
@@ -544,10 +569,18 @@ $('save').addEventListener('click', () => {
   if (!item || !connection.canMutate) return;
   try {
     const edited = editedItem(item);
-    editDirty = false;
     connection.modify(edited, presentation.item(edited).name);
+    // Keep the draft, even if sending throws or a stale snapshot arrives.
+    const draft = editDrafts.get(editKey);
+    if (draft) { draft.message = connection.modification.message; draft.error = false; }
+    $('edit-status').textContent = connection.modification.message;
+    $('edit-status').classList.remove('status-error');
   }
-  catch (error) { $('edit-status').textContent = error.message; $('edit-status').classList.add('status-error'); }
+  catch (error) {
+    const draft = editDrafts.get(editKey);
+    if (draft) { draft.message = error.message; draft.error = true; }
+    $('edit-status').textContent = error.message; $('edit-status').classList.add('status-error');
+  }
 });
 function addSelected() {
   if (!connection.canCreate) return;

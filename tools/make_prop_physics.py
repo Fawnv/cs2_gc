@@ -18,6 +18,9 @@ Two kinds of prop_menu models don't get a physics body from prop_physics_multipl
     Their PHYS block is replaced with the hull/capsule/sphere PHYS block of a same-shape, same-size
     model that has dynamic physics (flags 0): see STATIC_DONORS.
 
+Any player collision exclusions on the resulting hulls are removed for the prop menu. This also
+fixes the stock extinguisher, which has its own dynamic hulls but excludes players.
+
 The patched .vmdl_c files land in <mod>\\files\\... (default mod examples\\mods\\prop_menu).
 CSForge packs a mod's files\\ folder in front of the game's VPK, so the game loads these models
 instead of its own. The game files are not changed.
@@ -63,6 +66,7 @@ STATIC_DONORS = {
     "models/generic/retro_monitor_01/retro_monitor_01.vmdl_c":
         "models/generic/planter_kit_01/pk01_planter_09.vmdl_c",
 }
+EXTINGUISHER = "models/generic/fire_extinguisher_01/fire_extinguisher_01.vmdl_c"
 
 
 def quat_matrix(q):
@@ -183,15 +187,14 @@ def patch_model(blob, phys_block, phys_bone):
     return res.build(), bind_pose, old_name
 
 
-def patch_static_model(blob, donor_phys):
-    """A model whose PHYS is static mesh collision only (the game gives physics props no collider):
-    replace its PHYS block with a donor's dynamic (flags 0) hull/capsule/sphere PHYS block."""
+def replace_physics(blob, phys):
+    """Replace an existing PHYS block while preserving its CTRL index and the other blocks."""
     res = s2.Resource.parse(blob)
     blocks = list(res.blocks)
     names = [n for n, _ in blocks]
     if "PHYS" not in names:
         raise ValueError("model has no PHYS block")
-    blocks[names.index("PHYS")] = ("PHYS", donor_phys)
+    blocks[names.index("PHYS")] = ("PHYS", phys)
     res.blocks = blocks
     return res.build()
 
@@ -202,6 +205,23 @@ def phys_is_dynamic(phys_block):
     shape = part.get("m_rnShape", {})
     kinds = [k for k in ("m_hulls", "m_capsules", "m_spheres") if shape.get(k)]
     return part.get("m_nFlags") == 0 and bool(kinds) and not shape.get("m_meshes") and not dec.get("m_boneNames")
+
+
+def include_players(phys_block):
+    kv = s2.KV3(phys_block)
+    rules = kv.decode().get("m_collisionAttributes", [])
+    if not any("player" in rule.get("m_InteractExcludeStrings", []) for rule in rules):
+        return phys_block
+    root = kv.nodes()
+    for rule in root.get("m_collisionAttributes").v:
+        names = rule.get("m_InteractExcludeStrings").v
+        hashes = rule.get("m_InteractExclude").v
+        if len(hashes) != len(names):
+            raise ValueError("collision exclusion hashes do not match their names")
+        remaining = [(name, value) for name, value in zip(names, hashes) if name.v != "player"]
+        names[:] = [name for name, _ in remaining]
+        hashes[:] = [value for _, value in remaining]
+    return kv.encode(root)
 
 
 def main():
@@ -261,7 +281,7 @@ def main():
         donor_phys = s2.Resource.parse(read(donor_path)).block("PHYS")
         if donor_phys is None or not phys_is_dynamic(donor_phys):
             sys.exit(f"{donor_path} has no dynamic (flags 0, bone-free) physics to donate")
-        blob = patch_static_model(read(path), donor_phys)
+        blob = replace_physics(read(path), include_players(donor_phys))
         res = s2.Resource.parse(blob)
         names = [n for n, _ in res.blocks]
         ctrl = s2.KV3(res.block("CTRL")).decode()
@@ -274,6 +294,17 @@ def main():
         with open(out_path, "wb") as f:
             f.write(blob)
         print(f"{path} -> {out_path} ({len(blob)} bytes, {donor_kinds} from {donor_path})")
+
+    extinguisher = read(EXTINGUISHER)
+    extinguisher_phys = s2.Resource.parse(extinguisher).block("PHYS")
+    if not extinguisher_phys or not phys_is_dynamic(extinguisher_phys):
+        sys.exit(f"{EXTINGUISHER}: expected the stock dynamic hulls")
+    blob = replace_physics(extinguisher, include_players(extinguisher_phys))
+    out_path = os.path.join(args.mod, "files", *EXTINGUISHER.split("/"))
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, "wb") as f:
+        f.write(blob)
+    print(f"{EXTINGUISHER} -> {out_path} (stock hulls with player collision)")
 
 
 if __name__ == "__main__":

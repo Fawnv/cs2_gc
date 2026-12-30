@@ -32,6 +32,9 @@ struct LuaRuntimeImpl;
 //   csforge.inventory.count()              number of items in the inventory
 //   csforge.inventory.grant_xp(amount, reason)  adds xp to the player
 //   csforge.inventory.touch(itemId)        marks an item changed (new item notification)
+//   csforge.ui.set_cursor_visible(bool)    -> (queued, errorOrNil); show/hide the in-game mouse cursor
+//   csforge.ui.show_cursor()               -> (queued, errorOrNil); same with a fixed true, queued to the native csforge_api mod
+//   csforge.ui.hide_cursor()               -> (queued, errorOrNil); same with a fixed false
 //
 // Inventory-changing calls are refused inside event handlers (the inventory is mid-change there);
 // use csforge.after(0, fn) from a handler. Timers are the place to give items, change xp, etc.

@@ -493,6 +493,30 @@ void ApplyModPanoramaPatches(const std::vector<const ModInfo *> &enabled, std::v
                 Problem(mod->folder, true, what + ": its \"anchor\" or \"code\" file isn't in the mod's folder");
                 continue;
             }
+            {
+                // The code is inserted right after the selector, on the same line. If the
+                // selector's last line is a line comment, the whole inserted block lands
+                // inside the comment and the script dies with a syntax error (this took
+                // out the whole hudmoney script once). Reject it here with a clear reason.
+                std::string_view lastLine{ selector };
+                const size_t newline = lastLine.find_last_of('\n');
+                if (newline != std::string_view::npos)
+                {
+                    lastLine.remove_prefix(newline + 1);
+                }
+                size_t start = 0;
+                while (start < lastLine.size() && (lastLine[start] == ' ' || lastLine[start] == '\t'))
+                {
+                    ++start;
+                }
+                if (lastLine.substr(start).starts_with("//") && (mode == "after" || mode == "before" || mode == "replace"))
+                {
+                    Problem(mod->folder, true, what
+                        + ": selector ends in a line comment; the inserted code would land inside it. "
+                          "Use a selector ending in code (; or }) or override_method.");
+                    continue;
+                }
+            }
 
             std::string_view gameBuildRange = entry.GetString("game_build");
             if (!gameBuildRange.empty())

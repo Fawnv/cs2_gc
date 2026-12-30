@@ -772,9 +772,13 @@ class WeaponEditor:
                            _clamp(body.get("cycleHeavy"), 0.01, 10.0, base["cycles"][1])]}
 
     def save_weapon(self, slug, name, description, donor, rarity, stats, model, texture, body, log):
+        old = self.weapons.get(slug)
+        stock_slot = body.get("stockSlot") or (old and old.get("stockSlot"))
         # knives keep the game's own item name (weapon_knife_<slug>); other weapons get weapon_<slug>.
         # The name is what items_game and the weapons script key the entry by, so it must match.
-        if donor.category == "melee":
+        if stock_slot:
+            weapon_name = donor.key
+        elif donor.category == "melee":
             weapon_name = "weapon_knife_" + slug[len("knife_"):] if slug.startswith("knife_") else "weapon_knife_" + slug
         else:
             weapon_name = "weapon_" + slug
@@ -782,10 +786,10 @@ class WeaponEditor:
         model_path = f"{folder}/{weapon_name}.vmdl"
         color_path = f"{folder}/materials/{slug}_color.vtex"
         material_path = f"{folder}/materials/{slug}.vmat"
-        old = self.weapons.get(slug)
+        non_firing = bool(body.get("nonFiring") or (old and old.get("nonFiring")))
         used = {int(k) for k in self.game.items_game.get("items", {}) if k.isdigit()}
         used |= _other_defs(self.data, self.mod.dir) | {w["defIndex"] for s, w in self.weapons.items() if s != slug}
-        def_index = old["defIndex"] if old else next(i for i in range(FIRST_DEF, 65535) if i not in used)
+        def_index = stock_slot or (old["defIndex"] if old else next(i for i in range(FIRST_DEF, 65535) if i not in used))
         files = []
 
         self.write(model_path + "_c", model.with_material(material_path, model_path))
@@ -804,7 +808,7 @@ class WeaponEditor:
         self.write(material_path + "_c", mi.replacement_material(self.game, donor_material, color_path))
         files.append(material_path + "_c")
 
-        icon = self.icon_for(model, rgba, donor)
+        icon = model.drawn(rgba) if non_firing else self.icon_for(model, rgba, donor)
         self.write(ICON_PATH.format(name=weapon_name) + ".vtex_c", msm.encode_icon(icon, None))
         files.append(ICON_PATH.format(name=weapon_name) + ".vtex_c")
 
@@ -826,6 +830,10 @@ class WeaponEditor:
                   "donor": donor.key, "defIndex": def_index, "rarity": rarity, "stats": stats,
                   "model": model_path, "material": material_path, "texture": color_path,
                   "files": sorted(files), "icon": ICON_PATH.format(name=weapon_name)}
+        if non_firing:
+            record["nonFiring"] = True
+        if stock_slot:
+            record["stockSlot"] = stock_slot
         self.weapons[slug] = record
         self.save_manifest()
         self.write_weapons_script()
@@ -833,10 +841,11 @@ class WeaponEditor:
         log.append(f"wrote {self.mod.dir}")
 
         if old:
+            shared = {path for key, weapon in self.weapons.items() if key != slug for path in weapon.get("files", [])}
             for path in old.get("files", []):
-                if path not in files:
+                if path not in files and path not in shared:
                     self.remove_file(path)
-        if body.get("addItem"):
+        if body.get("addItem") and not stock_slot:
             if mmm.cs2_running():
                 log.append("the game is running: inventory.txt not touched (close the game and build again)")
             else:
@@ -868,15 +877,15 @@ class WeaponEditor:
         loadout slot shows our shape instead of an empty one."""
         short = weapon_name[len("weapon_"):]
         written = []
-        for target, sources in (
+        targets = [
             (HUD_ICON.format(short=short),
              (HUD_ICON.format(short=short), HUD_ICON.format(short=donor.name[len("weapon_"):]),
-              HUD_ICON.format(short="knife"), HUD_ICON.format(short="melee"))),
-            # the loadout screen always draws melee.vsvg for the melee slot, whatever knife is in it
-            # (`GetDefName` returns the slot name for melee), so that file gets our shape too
-            (HUD_ICON.format(short="melee"),
-             (HUD_ICON.format(short="melee"), HUD_ICON.format(short="knife"))),
-        ):
+              HUD_ICON.format(short="knife"), HUD_ICON.format(short="melee")))
+        ]
+        if donor.category == "melee":
+            targets.append((HUD_ICON.format(short="melee"),
+                            (HUD_ICON.format(short="melee"), HUD_ICON.format(short="knife"))))
+        for target, sources in targets:
             template_path = next((name + ".vsvg_c" for name in sources if name + ".vsvg_c" in self.game.entries), None)
             if template_path is None:
                 continue
@@ -897,13 +906,27 @@ class WeaponEditor:
         res = s2.Resource.parse(self.game.read(WEAPONS_SCRIPT))
         kv = s2.KV3(res.block("DATA"))
         root = kv.nodes()
-        for slug, weapon in sorted(self.weapons.items(), key=lambda kv: kv[1]["defIndex"]):
+        for weapon in sorted(self.weapons.values(), key=lambda w: (bool(w.get("stockSlot")), w["defIndex"])):
             donor = self.donor(weapon["donor"])
-            entry = _deep_copy(root.get(donor.key))
+            base = root.get(donor.key)
+            entry = base if weapon.get("stockSlot") else _deep_copy(base)
             if entry is None:
                 raise ValueError(f"the game's weapons script has no entry {donor.key}")
-            self.fill_entry(entry, weapon["weaponName"], weapon["model"], donor, weapon["stats"])
-            root.v.append((weapon["weaponName"], None, entry))
+            if not weapon.get("stockSlot"):
+                self.fill_entry(entry, weapon["weaponName"], weapon["model"], donor, weapon["stats"])
+            if weapon.get("nonFiring"):
+                for key in ("m_nDamage", "m_iMaxClip1", "m_iMaxClip2", "m_iDefaultClip1", "m_iDefaultClip2",
+                            "m_nPrimaryReserveAmmoMax", "m_nSecondaryReserveAmmoMax"):
+                    node = entry.get(key)
+                    if node is not None:
+                        node.set(0)
+                if weapon.get("stockSlot") and donor.key == "weapon_taser":
+                    shoot_sounds = entry.get("m_aShootSounds")
+                    nearly_empty = shoot_sounds.get("WEAPON_SOUND_NEARLYEMPTY") if shoot_sounds else None
+                    if nearly_empty is not None:
+                        nearly_empty.set("Weapon_Taser.ChargeNotReady_Empty")
+            if not weapon.get("stockSlot"):
+                root.v.append((weapon["weaponName"], None, entry))
         res.set_block("DATA", kv.encode(root))
         blob = res.build()
         # read it back: a wrong KV3 would make the client drop the whole weapons script
@@ -939,6 +962,8 @@ class WeaponEditor:
             f.write("// made by tools\\weapon_editor.py from weapons.json (edits here get overwritten)\n")
             f.write('"items_game"\n{\n\t"items"\n\t{\n')
             for slug, w in sorted(self.weapons.items(), key=lambda kv: kv[1]["defIndex"]):
+                if w.get("stockSlot"):
+                    continue
                 donor = self.donor(w["donor"])
                 # the base's own teams: an AK is terrorist-only in the game, and declaring both would
                 # give CTs a weapon the client has no loadout slot for

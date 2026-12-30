@@ -32,6 +32,9 @@ comment in `cs2_gc/gc_lua.h`.
 | `csforge.storage.get` | `key` | reads this mod's storage (nil when missing) |
 | `csforge.storage.set` | `key, value` | stores a JSON value; nil removes the key |
 | `csforge.storage.save` | `` | writes the mod's storage file now |
+| `csforge.ui.set_cursor_visible` | `bool` | -> (queued, errorOrNil); show/hide the in-game mouse cursor |
+| `csforge.ui.show_cursor` | `` | -> (queued, errorOrNil); same with a fixed true, queued to the native csforge_api mod |
+| `csforge.ui.hide_cursor` | `` | -> (queued, errorOrNil); same with a fixed false |
 
 ### Sandbox
 
@@ -74,7 +77,7 @@ Schema: `schemas/mod.schema.json`. Unknown fields are ignored with a warning in
 | `enabled` | boolean | Load the mod (the Mods tab can change this). |
 | `priority` | integer | Tie-breaker for load order and file overrides; higher wins files, later loads. |
 | `game_build` | string | Version range matched against PatchVersion in game\csgo\steam.inf, e.g. >=1.42.0 <1.43.0. Supports = > >= < <=, ^, ~, 1.2.*, *, comma/space AND and \|\| OR. |
-| `depends` | array | Required mods: "id" or "id >=1.0.0". A missing or disabled dependency blocks the mod. |
+| `depends` | array | Required mods: "id" or "id >=1.0.0". Use "csforge_api" or "csforge_api *" to require the loaded Windows native DLL. A missing or disabled dependency blocks the mod. |
 | `optional_depends` | array | Optional mods: ordering edge when present, warnings on a missing/version mismatch, never blocks. |
 | `conflicts` | array | Mods this mod can't load with: both sides are blocked when the versions match. |
 | `load_after` | array | Other mod ids that should load before this mod. |

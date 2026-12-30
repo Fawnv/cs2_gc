@@ -1,11 +1,7 @@
-# cs2_gc 2.0.0
+# cs2_gc 2.3.0
 
 > [!WARNING]
 > cs2_gc always runs the game with `-insecure`: VAC is off and official servers won't let you in. It is not affiliated with or endorsed by Valve. Use it at your own risk, ideally on a secondary Steam account.
-
-> [!TIP]
-> **Just want a simple Game Coordinator?** Version 2.0.0 introduces the full CSForge modding platform. If you only need the offline GC without advanced modding tools, download **[cs2_gc v1.4.0](https://github.com/fawnv/cs2_gc/releases/tag/1.4.0)** — it's the final lightweight release before the 2.0 overhaul.
-
 
 In Valve games, the Game Coordinator (GC) is the backend service behind inventories, loadouts, cases, stickers and ranks. cs2_gc is a port of [csgo_gc](https://github.com/mikkokko/csgo_gc) to Counter-Strike 2. It redirects the game's GC traffic to an implementation that runs inside the game process, so everything works offline and locally. Your inventory lives in `cs2_gc\inventory.txt`.
 
@@ -121,6 +117,18 @@ CSForge builds every enabled mod into one VPK at game start (`cs2_gc\mods\_build
 
 On Windows, native DLL mods can be placed directly in `cs2_gc\native_mods`. They are loaded only with `"native_mods" "1"` (off by default); the launcher presents a virus warning before enabling them. When disabled, DLLs are skipped and logged. DLLs execute arbitrary code inside the game process; only use files from sources you trust. This setting is independent of `mods`.
 
+### Physgun and Prop Spawn Menu
+
+The Windows 2.3.0 release includes Physgun, Prop Spawn Menu and the CSForge native API. Enable **Mods** and **Native mods** in the launcher and start a local practice match. Press **Q** to open the prop menu or **P** to toggle the Physgun in legacy mode. Physgun requires CS2 patch `1.42.0.2`, source revision `11349698`.
+
+To use the Physgun through the Zeus x27 equipment slot, close the game and run the installer from the release folder. It needs Python with NumPy and Pillow. Use the same command with the path to your Steam library if CS2 is installed elsewhere.
+
+```powershell
+python tools/make_physgun_weapon.py --cs2 'C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive' --data release/cs2_gc
+```
+
+In the launcher, enable **Custom weapons** and **Physgun**, then buy and equip Zeus x27 in local practice.
+
 A mod is a folder in `cs2_gc\mods\`:
 
 ```
@@ -181,7 +189,7 @@ Handlers react to GC activity with built-in actions: `cancel`, `set_number`, `ad
 
 ### Lua scripting (`scripts\*.lua`)
 
-Each mod gets its own Lua 5.4 environment. Scripts can log, emit and listen for GC events, run timers, read and write inventory, grant XP and store JSON in `mods\_state\<folder>.json` (separate from the mod folder and kept across reloads). Globals such as `os`, `io`, `debug`, `package`, `dofile`, `loadfile`, `load`, `require`, `print` and `warn` are blocked; each call has an instruction limit, errors are isolated to the mod, inventory changes inside event handlers are refused (use `csforge.after(0, fn)`), and saved Lua files are hot-reloaded. The complete function reference, sandbox list and event list is in [docs/CSForge_API.md](docs/CSForge_API.md). `examples\mods\lua_weekly` is a runnable example.
+Each mod gets its own Lua 5.4 environment. Scripts can log, emit and listen for GC events, run timers, read and write inventory, grant XP and store JSON in `mods\_state\<folder>.json` (separate from the mod folder and kept across reloads). Globals such as `os`, `io`, `debug`, `package`, `dofile`, `loadfile`, `load`, `require`, `print` and `warn` are blocked; each call has an instruction limit, errors are isolated to the mod, inventory changes inside event handlers are refused (use `csforge.after(0, fn)`), and saved Lua files are hot-reloaded. The complete function reference, sandbox list and event list is in [CSForge API reference](CSForge_API.md). `examples\mods\lua_weekly` is a runnable example.
 
 ### Panorama SDK (`panorama.txt`)
 
@@ -318,6 +326,8 @@ Output is placed in `release_linux/` (`cs2_gc_launcher`, `cs2_gc/...`). Linux ha
 - **Linux (.tar.gz and .zip):** `./build.sh --package` (or `python3 tools/make_release_zip.py --bin release_linux/cs2_gc_launcher`)
 - **Both platforms:** `python tools/make_release_zip.py --all`
 
+For the Windows ZIP with Physgun, build the DLLs with `examples\native_mods\physgun\build.cmd` and `examples\native_mods\csforge_api\build.cmd`, then run `python tools/make_release_zip.py --exe release/cs2_gc.exe --with-physgun`.
+
 Only the binaries come from the build. The scripts (`run_cs2_gc.sh` with `0755` executable permissions), clean example configuration and inventory, editor, and built-in mods are packaged into `dist/`. The Windows archive additionally includes the GUI launcher `release/cs2_gc_launcher.exe` and its `release/tools/gc_tools` bundle when present; the Linux archives have no GUI launcher and keep the `run_cs2_gc.sh` entry point.
 
 ### Offline self-test
@@ -390,7 +400,7 @@ tools/         protobuf/interface dumpers, the editor catalogue generator, csfor
 mods/upgrader/ the upgrader mod, installed into release\cs2_gc\mods by the build
 examples/mods/ a demo mod and the lua_weekly Lua example
 schemas/       mod.schema.json (mod.json Draft-07 schema)
-docs/          CSForge_API.md: generated Lua/events/manifest API reference
+CSForge_API.md generated Lua/events/manifest API reference
 templates/ci/  GitHub Actions workflow template for CSForge mod projects
 webe/csforge/  static CSForge mod catalogue and mod pages
 editor/        the web inventory editor (a fork of csgo_invedit) with the CS2 catalogue

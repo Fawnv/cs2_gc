@@ -226,10 +226,13 @@ private:
     uint32_t AccountId() const;
 
     // increment version, build messages for the game, send changes to editor and write to file
+    enum class Persistence { Save, RuntimeOnly };
+
     InventoryChangeMessages FinishChanges(
         InventoryModify &modify,
         std::optional<EGCItemCustomizationNotification> customizationType = std::nullopt,
-        std::initializer_list<uint64_t> customizationItemIds = {});
+        std::initializer_list<uint64_t> customizationItemIds = {},
+        Persistence persistence = Persistence::Save);
 
     void BuildSOCacheMessages(
         const InventoryModify &modify,

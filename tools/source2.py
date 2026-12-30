@@ -271,8 +271,8 @@ class KV3:
         if h[11] or (self.version == 5 and h[18]):
             raise ValueError("KV3 with 2-byte values isn't supported")
         # h[9], h[10]: binary blobs (a material's dynamic expressions). Their data comes after the
-        # buffers and their sizes sit in the buffers past the types: kept as they are, so only
-        # build() (string swaps) works on such a block, not decode() / nodes()
+        # buffers and their sizes sit in the buffers past the types. Node edits can keep the
+        # existing v4 blobs in their original order.
         self.has_blobs = bool(h[9] or h[10])
         data = block[header_end:]
         if self.version == 4:
@@ -414,8 +414,8 @@ class KV3:
     def nodes(self):
         """The block as a tree of Node, which keeps every value's KV3 type so `encode` can write the
         block back byte for byte."""
-        if self.has_blobs:
-            raise ValueError("KV3 with binary blobs can't be written back")
+        if self.has_blobs and self.version != 4:
+            raise ValueError("Only KV3 v4 supports node edits with binary blobs")
         h = self.h
         if self.version == 4:
             raw = self.buffers[0]
@@ -423,7 +423,7 @@ class KV3:
             ints_at = _align(n1, n4, 4)
             doubles_at = _align(ints_at + 4 * n4, n8, 8)
             reader = _NodeReader(raw[:n1], raw[ints_at:ints_at + 4 * n4], raw[doubles_at:doubles_at + 8 * n8],
-                                 raw[self._strings_span[1]:len(raw) - 4], counts=None)
+                                 raw[self._strings_span[1]:self._types_end(raw)], counts=None)
             reader.ints_pos = 4  # the string count
         else:
             raw2 = self.buffers[1]
@@ -449,6 +449,8 @@ class KV3:
         w = _Writer(self.strings, self.version)
         w.node(root)
         h = list(self.h)
+        if w.blob_index != h[9] or (self.has_blobs and self.version != 4):
+            raise ValueError("KV3 binary blobs must stay in their original order")
         if self.version == 4:
             raw = bytearray(w.b1)
             n4, n8 = len(w.b4) // 4, len(w.b8) // 8
@@ -461,7 +463,7 @@ class KV3:
             raw += w.b8
             old = self.buffers[0]
             old_tail = len(old) - self._strings_span[0]  # strings, types and the trailer
-            tail = b"".join(s.encode("utf-8") + b"\0" for s in w.strings) + w.types + KV3_TRAILER
+            tail = b"".join(s.encode("utf-8") + b"\0" for s in w.strings) + w.types + old[self._types_end(old):]
             raw += tail
             h[2], h[3], h[4] = len(w.b1), n4, n8
             h[5] += len(tail) - old_tail
@@ -569,6 +571,7 @@ class _Reader:
         self.p1 = self.ints_pos = self.p8 = self.pt = self.pc = 0
         self.aux = None
         self.aux_p1 = self.aux_p4 = 0
+        self.blob_index = 0
 
     def u8(self):
         v = self.b1[self.p1]
@@ -691,6 +694,10 @@ class _NodeReader(_Reader):
         if t == T_STRING:
             i = self.i32()
             return Node(t, "" if i < 0 else self.strings[i], flag, idx=i)
+        if t == T_BLOB:
+            node = Node(t, None, flag, idx=self.blob_index)
+            self.blob_index += 1
+            return node
         if t == T_OBJECT:
             items = []
             for _ in range(self.count()):
@@ -719,6 +726,7 @@ class _Writer:
         self.counts = bytearray() if version == 5 else None
         self.aux_b1, self.aux_b4, self.aux_b8 = bytearray(), bytearray(), bytearray()
         self.objects = 0
+        self.blob_index = 0
         self.strings = list(strings)
         self.index = {}
         for i, s in enumerate(self.strings):
@@ -744,7 +752,11 @@ class _Writer:
             self.type(t, n.flag)
         if t in (T_NULL, T_TRUE, T_FALSE, T_INT64_0, T_INT64_1, T_DOUBLE_0, T_DOUBLE_1):
             return
-        if t in (T_BOOL, T_INT32_AS_BYTE):
+        if t == T_BLOB:
+            if n.idx != self.blob_index:
+                raise ValueError("KV3 binary blobs must stay in their original order")
+            self.blob_index += 1
+        elif t in (T_BOOL, T_INT32_AS_BYTE):
             b1.append(int(v))
         elif t in (T_INT64, T_UINT64, T_DOUBLE):
             b8 += struct.pack({T_INT64: "<q", T_UINT64: "<Q", T_DOUBLE: "<d"}[t], v)

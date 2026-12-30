@@ -1,4 +1,5 @@
 #include "gui.h"
+#include "release_version.h"
 #include <windowsx.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -279,7 +280,7 @@ static void paint(HWND window, HDC dc)
         status = app.game.mods ? W(L"GC запущен с модами · -insecure", L"GC is running with mods · -insecure")
                                : W(L"GC запущен без модов · -insecure", L"GC is running without mods · -insecure");
     if (!status.empty()) text(status, 521, 18, Color(228, 194, 150));
-    text(L"cs2_gc v. 2.1.0 by wr4th", 574, 26, Color(236, 236, 236), true);
+    text(L"cs2_gc v. " CS2_GC_VERSION_WIDE L" by wr4th", 574, 26, Color(236, 236, 236), true);
     g.Flush(FlushIntentionSync);
     SetDIBitsToDevice(dc, 0, 0, rect.right, rect.bottom, 0, 0, 0, rect.bottom,
                       cache->pixels.data(), &cache->info, DIB_RGB_COLORS);

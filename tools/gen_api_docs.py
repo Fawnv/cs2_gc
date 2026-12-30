@@ -14,7 +14,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "cs2_gc"
-OUT = ROOT / "docs" / "CSForge_API.md"
+OUT = ROOT / "CSForge_API.md"
+if not OUT.is_file():
+    OUT = ROOT / "docs" / "CSForge_API.md"
 
 
 def read(rel: str) -> str:
@@ -195,7 +197,7 @@ def generate() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="fail if docs/CSForge_API.md is stale")
+    parser.add_argument("--check", action="store_true", help="fail if the CSForge API reference is stale")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -206,9 +208,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         current = OUT.read_text(encoding="utf-8") if OUT.is_file() else ""
         if current != text:
-            print("docs/CSForge_API.md is stale: run python tools/gen_api_docs.py", file=sys.stderr)
+            print(f"{OUT.relative_to(ROOT)} is stale: run python tools/gen_api_docs.py", file=sys.stderr)
             return 1
-        print("docs/CSForge_API.md is up to date")
+        print(f"{OUT.relative_to(ROOT)} is up to date")
         return 0
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(text, encoding="utf-8", newline="\n")

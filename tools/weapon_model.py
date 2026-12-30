@@ -411,27 +411,15 @@ def build(mesh, template_blob, bone, material, log=print, mesh_index=None):
             elif semantic == "BLENDINDICES" and fmt == 30:
                 rows[:, offset:offset + 4] = np.repeat(_bone_indices(mesh, bone).astype(np.uint8).reshape(n, 1), 4, axis=1)
 
-        # the mesh's own buffer gets our geometry; its extra buffers (the sticker gaps of a gun) are
-        # emptied so nothing old is drawn over the model
-        for i, vb in enumerate(vertex_buffers.v):
-            block = vb.get("m_nBlockIndex").v
-            if i == 0:
-                res.blocks[block] = (res.blocks[block][0], rows.tobytes())
-                vb.get("m_nElementCount").set(n)
-            else:
-                res.blocks[block] = (res.blocks[block][0], b"")
-                vb.get("m_nElementCount").set(0)
-            vb.get("m_bMeshoptCompressed").set(False)
-            vb.get("m_bMeshoptIndexSequence").set(False)
-        for i, ib in enumerate(index_buffers.v):
-            block = ib.get("m_nBlockIndex").v
-            if i == 0:
-                res.blocks[block] = (res.blocks[block][0], indices.tobytes())
-                ib.get("m_nElementCount").set(len(indices))
-            else:
-                res.blocks[block] = (res.blocks[block][0], b"")
-                ib.get("m_nElementCount").set(0)
-            ib.get("m_bMeshoptCompressed").set(False)
+        vb, ib = vertex_buffers.v[0], index_buffers.v[0]
+        for descriptor, data in ((vb, rows), (ib, indices)):
+            block = descriptor.get("m_nBlockIndex").v
+            res.blocks[block] = (res.blocks[block][0], data.tobytes())
+            descriptor.get("m_nElementCount").set(len(data))
+            descriptor.get("m_bMeshoptCompressed").set(False)
+            sequence = descriptor.get("m_bMeshoptIndexSequence")
+            if sequence is not None:
+                sequence.set(False)
 
         mdat_index = entry.get("m_nDataBlock").v
         mdat = s2.KV3(_block_at(res, mdat_index))
@@ -442,20 +430,18 @@ def build(mesh, template_blob, bone, material, log=print, mesh_index=None):
         draws = scene.v[0].get("m_drawCalls")
         if draws is None or not draws.v:
             raise ValueError("the template model has no draw call")
-        # the first draw call is the weapon itself: our geometry, our material. The others (sticker
-        # gaps, the second detail level) are emptied instead of left with the template's counts
-        for i, draw in enumerate(draws.v):
-            draw.get("m_nStartIndex").set(0)
-            if i == 0:
-                draw.get("m_nVertexCount").set(n)
-                draw.get("m_nIndexCount").set(int(len(indices)))
-                if material:
-                    old = draw.get("m_material")
-                    if old is not None:
-                        old.set(material)
-            else:
-                draw.get("m_nVertexCount").set(0)
-                draw.get("m_nIndexCount").set(0)
+        # A registered draw can bind a GPU buffer even with zero indices (e.g. the Zeus charge meter).
+        # Remove template accessory draws and keep their original buffers valid for mesh loading.
+        draw = draws.v[0]
+        draws.v[:] = [draw]
+        draw.get("m_nStartIndex").set(0)
+        draw.get("m_nBaseVertex").set(0)
+        draw.get("m_nVertexCount").set(n)
+        draw.get("m_nIndexCount").set(int(len(indices)))
+        if material:
+            old = draw.get("m_material")
+            if old is not None:
+                old.set(material)
         bounds = scene.v[0].get("m_vMinBounds")
         bounds_max = scene.v[0].get("m_vMaxBounds")
         if bounds is not None and bounds_max is not None:
@@ -492,6 +478,16 @@ def _validate(blob):
     for block in ("MVTX", "MIDX", "MDAT", "CTRL"):
         if res.block(block) is None:
             raise ValueError(f"the built model has no {block}")
+    for mesh in s2.KV3(res.block("CTRL")).decode()["embedded_meshes"]:
+        metadata = s2.KV3(_block_at(res, mesh["m_nDataBlock"])).decode()
+        for scene in metadata["m_sceneObjects"]:
+            for draw in scene["m_drawCalls"]:
+                bindings = [(mesh["m_indexBuffers"], draw["m_indexBuffer"])]
+                bindings += [(mesh["m_vertexBuffers"], vb) for vb in draw["m_vertexBuffers"]]
+                for buffers, binding in bindings:
+                    slot = binding["m_hBuffer"]
+                    if not 0 <= slot < len(buffers) or not buffers[slot]["m_nElementCount"] or not _block_at(res, buffers[slot]["m_nBlockIndex"]):
+                        raise ValueError("a draw references an empty or missing mesh buffer")
     model = s2.Model(blob)
     if not model.draws or not len(model.draws[0]["triangles"]):
         raise ValueError("the built model has no triangles")

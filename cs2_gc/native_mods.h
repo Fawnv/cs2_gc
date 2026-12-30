@@ -15,6 +15,9 @@ using BridgeResponseSink = std::function<void(uint64_t requestId, bool handled, 
 // DLLs without it keep the old load-only behavior. Called once during startup.
 void Install();
 
+// Returns whether a versioned native mod with this ID initialized successfully.
+bool IsLoaded(std::string_view id);
+
 // Calls shutdown() for every ABI v1 mod whose init succeeded and drops queued requests.
 // Called on the normal host shutdown path after the game loop returns.
 void Shutdown();

@@ -36,7 +36,7 @@
     "depends": {
       "type": "array",
       "items": { "$ref": "#/definitions/dependency" },
-      "description": "Required mods: \"id\" or \"id >=1.0.0\". A missing or disabled dependency blocks the mod."
+      "description": "Required mods: \"id\" or \"id >=1.0.0\". Use \"csforge_api\" or \"csforge_api *\" to require the loaded Windows native DLL. A missing or disabled dependency blocks the mod."
     },
     "optional_depends": {
       "type": "array",

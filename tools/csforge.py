@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 API_VERSION = 1
+CSFORGE_API_ID = "csforge_api"
 ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 SEMVER_PATTERN = re.compile(r"^\d+(?:\.\d+){0,3}$")
 
@@ -728,13 +729,13 @@ def read_game_version(cs2_root: Path | None) -> str:
     return m.group(1).strip() if m else ""
 
 
-def config_mods_state(data_dir: Path) -> str:
+def config_mods_state(data_dir: Path, key: str = "mods") -> str:
     path = data_dir / "config.txt"
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return "missing"
-    m = re.search(r'"mods"\s+"(\d+)"', text)
+    m = re.search(rf'"{re.escape(key)}"\s+"(\d+)"', text)
     return m.group(1) if m else "missing"
 
 
@@ -773,7 +774,8 @@ def scan_installed(data_dir: Path, diag: Diagnostics, check_files: bool = False)
     return result
 
 
-def check_set(mods: list[dict], diag: Diagnostics, game_version: str = "", allow_missing_deps: bool = False) -> None:
+def check_set(mods: list[dict], diag: Diagnostics, game_version: str = "",
+              allow_missing_deps: bool = False, data_dir: Path | None = None) -> None:
     """Dependency, conflict, load order and panorama patch checks over a set of mods."""
     enabled = [m for m in mods if m.get("enabled", True)]
     by_id: dict[str, dict] = {}
@@ -792,6 +794,17 @@ def check_set(mods: list[dict], diag: Diagnostics, game_version: str = "", allow
             if not matches_range(game_version, m["game_build"]):
                 diag.error(scope, f"game_build \"{m['game_build']}\" doesn't match the game ({game_version})")
         for name, rng in m.get("depends", []):
+            if name.lower() == CSFORGE_API_ID:
+                if rng not in ("", "*"):
+                    diag.error(scope, 'csforge_api has no version metadata; use "csforge_api" or "csforge_api *" in depends')
+                elif data_dir is not None:
+                    if os.name != "nt":
+                        diag.error(scope, "requires csforge_api.dll; native DLLs are supported only on Windows")
+                    elif not (data_dir / "native_mods" / "csforge_api.dll").is_file():
+                        diag.error(scope, f"requires csforge_api.dll; install it in {data_dir / 'native_mods'}")
+                    elif config_mods_state(data_dir, "native_mods") in ("0", "missing"):
+                        diag.error(scope, 'requires csforge_api.dll; enable "native_mods" "1" in config.txt')
+                continue
             dep = by_id.get(name.lower())
             if dep is None:
                 if not allow_missing_deps:
@@ -829,6 +842,8 @@ def check_set(mods: list[dict], diag: Diagnostics, game_version: str = "", allow
     for m in enabled:
         folder = m["folder"]
         for name, _ in m.get("depends", []):
+            if name.lower() == CSFORGE_API_ID:
+                continue
             dep = by_id.get(name.lower())
             if dep is not None and dep is not m:
                 edges.add((dep["folder"], folder))
@@ -1133,7 +1148,7 @@ def cmd_doctor(args) -> int:
         if project_info is not None:
             combined = [m for m in combined if m["folder"] != project_info["folder"]] + [project_info]
         if combined:
-            check_set(combined, diag, game_version)
+            check_set(combined, diag, game_version, data_dir=data_dir)
             content_allocations(combined, diag, scope_errors=True)
     elif project_info is not None:
         check_set([project_info], diag, allow_missing_deps=True)
@@ -1712,6 +1727,11 @@ def resolve_plan(index: dict, root_id: str, spec: str, with_deps: bool = True) -
                 except ValueError as exc:
                     bad = f"{canonical} {ver}: {exc}"
                     break
+                if name.lower() == CSFORGE_API_ID:
+                    if rng not in ("", "*"):
+                        bad = f"{canonical} {ver}: csforge_api has no version metadata"
+                        break
+                    continue
                 other = lookup.get(name.lower())
                 if other is None:
                     bad = f"{canonical} {ver} depends on \"{name}\", which is not in the index"
@@ -1754,6 +1774,8 @@ def resolve_plan(index: dict, root_id: str, spec: str, with_deps: bool = True) -
         vinfo = version_info(chosen, cid, ver)
         for raw in vinfo.get("depends", []):
             name, _ = split_dependency(raw)
+            if name.lower() == CSFORGE_API_ID:
+                continue
             other = lookup.get(name.lower())
             if other is not None and other[0].lower() in chosen:
                 visit(other[0].lower())

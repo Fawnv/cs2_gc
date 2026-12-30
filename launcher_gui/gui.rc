@@ -1,8 +1,9 @@
 #include <winres.h>
+#include "release_version.h"
 1 ICON "../launcher/game.ico"
 1 VERSIONINFO
- FILEVERSION 2,1,0,0
- PRODUCTVERSION 2,1,0,0
+ FILEVERSION CS2_GC_WINDOWS_VERSION
+ PRODUCTVERSION CS2_GC_WINDOWS_VERSION
  FILETYPE VFT_APP
 BEGIN
     BLOCK "StringFileInfo"
@@ -10,8 +11,9 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription", "CS2_GC Launcher"
-            VALUE "FileVersion", "2.1.0"
+            VALUE "FileVersion", CS2_GC_VERSION
             VALUE "ProductName", "CS2_GC"
+            VALUE "ProductVersion", CS2_GC_VERSION
         END
     END
     BLOCK "VarFileInfo"

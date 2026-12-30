@@ -13,7 +13,8 @@ class ApiDocsTests(unittest.TestCase):
             [sys.executable, str(ROOT / "tools" / "gen_api_docs.py"), "--check"],
             capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        doc = (ROOT / "docs" / "CSForge_API.md").read_text(encoding="utf-8")
+        public_doc = ROOT / "CSForge_API.md"
+        doc = (public_doc if public_doc.is_file() else ROOT / "docs" / "CSForge_API.md").read_text(encoding="utf-8")
         for name in ("csforge.log", "csforge.on", "csforge.after", "csforge.inventory.add_item",
                      "on_purchase", "on_bridge", "game_build", "csforge.py", "`install`"):
             self.assertIn(name, doc)
