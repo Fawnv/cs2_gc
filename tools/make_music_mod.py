@@ -4,8 +4,8 @@
         --data release\\cs2_gc --mp3 musics\\track.mp3 --name "My kit" --add-item
 
 The mod replaces the tracks of an existing music kit (--kit, default theverkkars_01 = The Verkkars,
-EZ4ENCE) and renames it, so equipping that kit plays your music under your name. A whole new kit
-needs its own compiled sound events plus an entry in soundevents_manifest.vrman_c, that's not done yet.
+EZ4ENCE) and renames it, so equipping that kit plays your music under your name.
+Use make_custom_music_kit.py to create a kit with its own item ID and sound events.
 
 How the slots get filled: every slot of the kit (main menu, round start, MVP, bomb planted, the 10
 second countdowns...) gets as long as the kit's own track. It is cut out of your mp3 starting at
